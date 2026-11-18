@@ -1,0 +1,25 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# data (contacts of real companies — keep local)
+*.csv
+*.tmp
+.done_cities
+*.log
+
+# python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.pytest_cache/
+
+# IDE / OS
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db
+desktop.ini

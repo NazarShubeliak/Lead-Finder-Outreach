@@ -1,0 +1,118 @@
+# Lead Finder & Outreach
+
+A desktop tool that finds B2B leads, enriches them with contacts from their websites, and runs personalised email outreach with human review, follow-ups and reply tracking.
+
+Built to find and contact marketing agencies across Ukraine: from a Google search to a reviewed, personalised email in the agency's inbox.
+
+![Reviewing a personalised email before sending](docs/screenshots/review.png)
+
+> The UI is in Ukrainian because the tool targets Ukrainian businesses. All screenshots use fictional demo data.
+
+## Features
+
+**Lead search**
+- Finds companies through the official **Google Places API (New)**: name, website, phone, address, rating. Up to 60 results per query, with pagination.
+- Crawls each company's website in parallel (`asyncio` + `httpx`) and extracts **emails, phones, Telegram, Instagram, Facebook and LinkedIn**.
+  - If the homepage has no email, it follows "Contacts" / "About" pages.
+  - Decodes Cloudflare-obfuscated emails.
+  - Normalises Ukrainian phone numbers to `+380…`.
+  - Keeps the company's own social accounts and drops links to their clients or employees.
+- Detects marketplace or social-only "websites" (Prom, Instagram, Linktree…), strips UTM tags, and deduplicates by domain across runs.
+
+**Outreach**
+- Generates a **personalised email for every company**: a cleaned-up brand name, city, and the services found on its site (PPC, paid social, SMM, SEO).
+- Puts the best leads first using a **priority score**: corporate email, an active Telegram, rating and number of reviews.
+- **Human-in-the-loop review:** every email is shown before sending. You can approve, edit, postpone or skip a company for good.
+- Sends over SMTP with randomised pauses and a daily limit, so a mailbox never turns into a spam cannon.
+- **Follow-ups go into the same thread** (`In-Reply-To` / `References`) after 4 days of silence.
+- **Reply tracking over IMAP**, plus a funnel dashboard.
+- **One channel per company:** companies with Telegram get a ready-to-copy message for manual sending instead of an email.
+
+**Engineering details**
+- The GUI never freezes: long tasks run in worker threads and report back to the Tk main loop through a queue.
+- The queue file is written atomically (write to `.tmp`, then replace), so a crash in the middle of a send can't corrupt it.
+- Each step also has a CLI (`leads.py`, `outreach.py`, shell scripts), so everything can be scripted without the GUI.
+- Secrets live only in a local `.env`. Lead data never leaves your machine.
+
+## Screenshots
+
+| Lead search | Telegram contacts |
+|---|---|
+| ![Search](docs/screenshots/search.png) | ![Telegram](docs/screenshots/telegram.png) |
+| **Funnel and replies** | **Follow-up in the same thread** |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Follow-up](docs/screenshots/followup.png) |
+
+## How it works
+
+```
+Google Places API ──► leads.py ──► leads.csv ──► outreach.py prepare ──► outreach_queue.csv
+  (companies)        (crawl sites,   (lead base)   (personalise,           (statuses, edits,
+                      extract contacts)             score, render)          message ids)
+                                                                                 │
+              ┌──────────────────────────────────────────────────────────────────┘
+              ▼
+   review in GUI ──► SMTP send ──► IMAP reply check ──► follow-up in thread
+```
+
+Lead lifecycle in the queue:
+
+```
+pending ──► sent ──► followed_up
+   │          ├────► replied
+   │          └────► bounced
+   └──► telegram   (contacted manually)
+```
+
+## Tech stack
+
+Python 3.10+, CustomTkinter, asyncio, httpx, BeautifulSoup, Google Places API (New), SMTP / IMAP (smtplib, imaplib), Telegram Bot API, Bash.
+
+## Getting started
+
+```bash
+git clone https://github.com/NazarShubeliak/lead-finder.git
+cd lead-finder
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+python app.py
+```
+
+Then open the **Settings** tab and fill in:
+- **Google Places API key.** Enable *Places API (New)* in Google Cloud Console. New accounts get a free monthly allowance, which is more than enough for thousands of leads.
+- **Gmail + App Password.** Turn on 2-Step Verification, then go to *App passwords*. Your normal password won't work here.
+
+Workflow: **Search → Letters → "Compose emails from base" → review → send**. Check the **Replies** tab daily.
+
+## CLI
+
+```bash
+python leads.py -q "marketing agency Lviv" --max 60      # search + enrich
+python leads.py --urls sites.txt                          # or crawl your own list of sites
+./search_ukraine.sh                                       # 25 cities × 5 queries, resumable
+python outreach.py prepare                                # build the personalised queue
+./run.sh 10 5                                             # check replies, follow-ups, review & send 10 emails, 5 Telegram contacts
+```
+
+## Responsible use
+
+This tool is for low-volume, personal B2B outreach, not bulk spam.
+- Every email is reviewed by a human before sending. The default is about 10–20 a day, with random pauses.
+- Each email offers an easy opt-out, and skipped companies are never contacted again.
+- Companies come from the official Google Places API. Google Maps is not scraped.
+- Respect local laws on commercial communication and personal data (e.g. GDPR).
+
+## Project structure
+
+```
+app.py               GUI (CustomTkinter)
+leads.py             Google Places search + website crawling + contact extraction
+outreach.py          queue, personalisation, SMTP sending, IMAP reply check, follow-ups
+search_ukraine.sh    batch search across cities (resumable)
+run.sh               one-command daily outreach from the terminal
+docs/README.uk.md    detailed guide in Ukrainian
+```
+
+## License
+
+MIT © Nazar Shubeliak
