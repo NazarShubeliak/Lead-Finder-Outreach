@@ -23,6 +23,7 @@ import webbrowser
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+import tkinter as tk
 from tkinter import messagebox
 from urllib.parse import quote
 
@@ -312,6 +313,16 @@ class App(ctk.CTk):
         self.bind("<Control-Return>", lambda e: self.shortcut("approve"))
         self.bind("<Alt-Right>", lambda e: self.shortcut("later"))
         self.bind("<Alt-Left>", lambda e: self.shortcut("back"))
+        self.bind_all("<Control-KeyPress>", self._clipboard_keys, add=True)
+        self.bind_all("<Button-3>", self._context_menu, add=True)
+        self._menu = tk.Menu(self, tearoff=0)
+        self._menu_target = None
+        for label, ev in (("Вирізати", "<<Cut>>"), ("Копіювати", "<<Copy>>"), ("Вставити", "<<Paste>>"),
+                          (None, None), ("Виділити все", "<<SelectAll>>")):
+            if label is None:
+                self._menu.add_separator()
+            else:
+                self._menu.add_command(label=label, command=lambda ev=ev: self._menu_target.event_generate(ev))
 
         self.after(100, self._poll)
         self.refresh_all()
@@ -383,6 +394,25 @@ class App(ctk.CTk):
         else:
             self.log_frame.grid_remove()
             self.log_btn.configure(text="Журнал ▴")
+
+    # Tk у Windows не розпізнає Ctrl+V/C/X/A при українській чи російській розкладці
+    # (приходить keysym «м», а не «v»), тому дивимось на фізичну клавішу.
+    CLIPBOARD_KEYCODES = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>", 65: "<<SelectAll>>"}
+
+    def _clipboard_keys(self, event):
+        if len(event.keysym) == 1 and event.keysym.isascii():
+            return None  # латинська розкладка: Tk впорався сам
+        ev = self.CLIPBOARD_KEYCODES.get(event.keycode)
+        if ev and isinstance(event.widget, (tk.Entry, tk.Text)):
+            event.widget.event_generate(ev)
+            return "break"
+        return None
+
+    def _context_menu(self, event):
+        if isinstance(event.widget, (tk.Entry, tk.Text)):
+            self._menu_target = event.widget
+            event.widget.focus_set()
+            self._menu.tk_popup(event.x_root, event.y_root)
 
     def set_theme(self, value: str) -> None:
         mode = "light" if value == "Світла" else "dark"
