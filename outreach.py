@@ -53,7 +53,7 @@ SENDER_NAME = os.getenv("SENDER_NAME", "Назар Шубеляк")
 SENDER_TG = os.getenv("SENDER_TG", "@nazarshb")
 PORTFOLIO = os.getenv("PORTFOLIO", "https://nazarshubeliak.github.io/uk/")
 
-DELAY_MIN, DELAY_MAX = int(os.getenv("DELAY_MIN", "60")), int(os.getenv("DELAY_MAX", "180"))                   # пауза між листами, секунд
+DELAY_MIN, DELAY_MAX = int(os.getenv("DELAY_MIN") or 60), int(os.getenv("DELAY_MAX") or 180)                   # пауза між листами, секунд
 FOLLOWUP_DAYS = 4
 
 FIELDS = ["send", "priority", "name", "short_name", "city", "services", "email", "telegram",

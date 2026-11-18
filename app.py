@@ -100,7 +100,8 @@ QUEUE_LOCK = threading.Lock()  # черга пишеться з інтерфей
 def reload_config() -> None:
     """Перечитує .env і оновлює налаштування в модулі outreach."""
     load_dotenv(ENV_FILE, override=True)
-    g = os.getenv
+    def g(key: str, default: str = "") -> str:  # порожнє поле в .env = значення за замовчуванням
+        return os.getenv(key) or default
     O.EMAIL_USER, O.EMAIL_PASS = g("EMAIL_USER", ""), g("EMAIL_PASS", "")
     O.SMTP_HOST, O.SMTP_PORT = g("SMTP_HOST", "smtp.gmail.com"), int(g("SMTP_PORT", "465") or 465)
     O.SMTP_SSL = g("SMTP_SSL", "1") == "1"
@@ -115,8 +116,27 @@ def save_env(values: dict) -> None:
     """Оновлює .env, зберігаючи ключі, яких немає у формі."""
     current = dotenv_values(ENV_FILE) if ENV_FILE.exists() else {}
     current.update(values)
+    for k, v in values.items():
+        if v is None:
+            os.environ.pop(k, None)  # load_dotenv не прибирає видалені ключі
     lines = [f"{k}={v}" for k, v in current.items() if v is not None]
     ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def explain_error(e: Exception) -> str:
+    """Перекладає типові помилки пошти на зрозумілу мову."""
+    text = str(e)
+    auth_failed = (isinstance(e, O.smtplib.SMTPAuthenticationError)
+                   or (isinstance(e, O.imaplib.IMAP4.error) and "AUTHENTICATIONFAILED" in text)
+                   # Gmail просто обриває з'єднання на логіні, якщо пароль не підходить
+                   or (isinstance(e, O.smtplib.SMTPServerDisconnected) and "unexpectedly closed" in text))
+    if auth_failed:
+        return ("Схоже, Gmail не прийняв адресу або пароль. Потрібен пароль застосунку (16 літер), "
+                "а не звичайний пароль від пошти: myaccount.google.com → Безпека → Двоетапна перевірка → "
+                "Паролі застосунків. Створи новий і встав його в «Налаштуваннях».")
+    if isinstance(e, (OSError, TimeoutError)) and not isinstance(e, O.smtplib.SMTPException):
+        return f"Немає з'єднання з сервером пошти. Перевір інтернет і адреси серверів. ({type(e).__name__}: {e})"
+    return f"{type(e).__name__}: {e}"
 
 
 def missing_settings() -> list[str]:
@@ -425,7 +445,10 @@ class App(ctk.CTk):
     def _show_notice(self, text: str, level: str) -> None:
         color = {"ok": OK_TEXT, "warn": WARN_TEXT, "error": ERR_TEXT}.get(level, TEXT)
         icon = {"ok": "✓ ", "warn": "⚠ ", "error": "✕ "}.get(level, "")
-        self.status.configure(text=icon + text.splitlines()[0], text_color=color)
+        line = text.splitlines()[0]
+        if len(line) > 110:
+            line = line[:110].rsplit(" ", 1)[0] + "… (повністю — у журналі)"
+        self.status.configure(text=icon + line, text_color=color)
         self._write_log(icon + text)
         if level == "error":
             self.toggle_log(True)
@@ -485,7 +508,7 @@ class App(ctk.CTk):
             except SystemExit as e:
                 self.notify(str(e).lstrip("❌ "), "error")
             except Exception as e:
-                self.notify(f"{type(e).__name__}: {e}", "error")
+                self.notify(explain_error(e), "error")
             finally:
                 self.post("done")
         threading.Thread(target=worker, daemon=True).start()
@@ -1557,7 +1580,9 @@ class SettingsPage(Page):
         self.test_btn.configure(state="disabled" if busy else "normal")
 
     def save(self) -> None:
-        save_env({k: e.get().strip() for k, e in self.entries.items()})
+        values = {k: e.get().strip() for k, e in self.entries.items()}
+        values["EMAIL_PASS"] = values["EMAIL_PASS"].replace(" ", "")  # Google показує пароль групами з пробілами
+        save_env({k: v or None for k, v in values.items()})  # порожнє поле прибираємо з .env
         reload_config()
         self.dirty_lbl.configure(text="")
         self.app.notify("Налаштування збережено", "ok")
