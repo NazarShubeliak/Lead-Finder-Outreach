@@ -28,6 +28,12 @@ Built to find and contact marketing agencies across Ukraine: from a Google searc
 - **Reply tracking over IMAP**, plus a funnel dashboard.
 - **One channel per company:** companies with Telegram get a ready-to-copy message for manual sending instead of an email.
 
+**Interface**
+- An **Overview** page with today's to-do list and the funnel, so it's always clear what to do next.
+- Review emails one by one: approve, edit, postpone or skip; undo with **← Back**; keyboard shortcuts (Ctrl+Enter approves).
+- A daily sending limit, an "approved" list with a confirmation before sending, and a stop button.
+- Light and dark themes.
+
 **Engineering details**
 - The GUI never freezes: long tasks run in worker threads and report back to the Tk main loop through a queue.
 - The queue file is written atomically (write to `.tmp`, then replace), so a crash in the middle of a send can't corrupt it.
@@ -39,8 +45,10 @@ Built to find and contact marketing agencies across Ukraine: from a Google searc
 | Lead search | Telegram contacts |
 |---|---|
 | ![Search](docs/screenshots/search.png) | ![Telegram](docs/screenshots/telegram.png) |
-| **Funnel and replies** | **Follow-up in the same thread** |
+| **Today's plan and funnel** | **Follow-up in the same thread** |
 | ![Dashboard](docs/screenshots/dashboard.png) | ![Follow-up](docs/screenshots/followup.png) |
+| **Replies** | **Settings** |
+| ![Replies](docs/screenshots/replies.png) | ![Settings](docs/screenshots/settings.png) |
 
 ## How it works
 
@@ -78,11 +86,13 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Then open the **Settings** tab and fill in:
+Then open **Settings** in the sidebar and fill in:
 - **Google Places API key.** Enable *Places API (New)* in Google Cloud Console. New accounts get a free monthly allowance, which is more than enough for thousands of leads.
 - **Gmail + App Password.** Turn on 2-Step Verification, then go to *App passwords*. Your normal password won't work here.
 
-Workflow: **Search → Letters → "Compose emails from base" → review → send**. Check the **Replies** tab daily.
+Then press **Check mail connection** to make sure Gmail works.
+
+Workflow: **Search → Letters → review → send**. The **Overview** page lists what to do today, in order: check replies, send follow-ups, send new emails, write in Telegram.
 
 ## CLI
 

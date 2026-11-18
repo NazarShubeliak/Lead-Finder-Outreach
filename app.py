@@ -3,25 +3,28 @@ Lead Finder & Outreach — графічний інтерфейс (CustomTkinter)
 
     python app.py
 
-Вкладки:
-  Пошук       — знайти компанії через Google Places API і зібрати контакти з їхніх сайтів
-  Листи       — скласти персональні листи, переглянути, відредагувати й надіслати
-  Telegram    — кому написати вручну сьогодні, з готовим текстом
-  Відповіді   — перевірити вхідні, статистика воронки
-  Налаштування — ключі та пошта (.env)
+Розділи (бокове меню):
+  Огляд         — що зробити сьогодні, воронка
+  Пошук         — знайти компанії через Google Places API і зібрати контакти з їхніх сайтів
+  Листи         — переглянути, відредагувати й надіслати персональні листи та нагадування
+  Telegram      — кому написати вручну сьогодні, з готовим текстом
+  Відповіді     — перевірити вхідні, хто відповів
+  Налаштування  — ключі та пошта (.env)
 """
 
 import os
 import queue
+import random
 import subprocess
 import sys
 import threading
 import time
-import random
 import webbrowser
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+from tkinter import messagebox
+from urllib.parse import quote
 
 os.chdir(Path(__file__).resolve().parent)  # .env, leads.csv і черга лежать поруч зі скриптом
 
@@ -39,27 +42,57 @@ DEFAULT_CITIES = ["Київ", "Львів", "Харків", "Одеса", "Дн�
                   "Івано-Франківськ", "Тернопіль", "Луцьк", "Рівне", "Хмельницький", "Житомир",
                   "Чернівці", "Ужгород", "Полтава", "Черкаси", "Чернігів", "Суми", "Миколаїв"]
 
+# (заголовок, пояснення, [(ключ, підпис, секрет, підказка)])
 SETTINGS = [
-    ("GOOGLE_PLACES_KEY", "Google Places API key", True),
-    ("EMAIL_USER", "Gmail", False),
-    ("EMAIL_PASS", "Пароль застосунку Gmail", True),
-    ("SENDER_NAME", "Ім'я в листах", False),
-    ("SENDER_TG", "Твій Telegram", False),
-    ("PORTFOLIO", "Портфоліо", False),
-    ("TG_BOT_TOKEN", "Telegram bot token (звіти)", True),
-    ("TG_CHAT_ID", "Telegram chat id", False),
-    ("SMTP_HOST", "SMTP сервер", False),
-    ("SMTP_PORT", "SMTP порт", False),
-    ("IMAP_HOST", "IMAP сервер", False),
+    ("Пошук компаній", "Потрібно для розділу «Пошук».", [
+        ("GOOGLE_PLACES_KEY", "Google Places API key", True,
+         "console.cloud.google.com → APIs & Services → увімкни «Places API (New)» → Credentials → Create API key"),
+    ]),
+    ("Пошта", "З цієї адреси йдуть листи, і тут програма шукає відповіді.", [
+        ("EMAIL_USER", "Gmail-адреса", False, "Наприклад: name@gmail.com"),
+        ("EMAIL_PASS", "Пароль застосунку", True,
+         "Не звичайний пароль! myaccount.google.com → Безпека → Двоетапна перевірка → Паролі застосунків"),
+    ]),
+    ("Підпис", "Підставляється в кожен лист і Telegram-повідомлення.", [
+        ("SENDER_NAME", "Ім'я", False, ""),
+        ("SENDER_TG", "Твій Telegram", False, "Наприклад: @username"),
+        ("PORTFOLIO", "Портфоліо", False, "Посилання, яке побачить агенція"),
+    ]),
+    ("Надсилання", "Випадкова пауза між листами, щоб пошта не потрапила в спам.", [
+        ("DELAY_MIN", "Пауза від, секунд", False, "За замовчуванням 60"),
+        ("DELAY_MAX", "Пауза до, секунд", False, "За замовчуванням 180"),
+    ]),
+    ("Звіти в Telegram (необов'язково)", "Лише для щоденного запуску з термінала (run.sh).", [
+        ("TG_BOT_TOKEN", "Токен бота", True, ""),
+        ("TG_CHAT_ID", "Chat ID", False, ""),
+    ]),
+    ("Сервери пошти", "Для Gmail нічого міняти не треба.", [
+        ("SMTP_HOST", "SMTP сервер", False, "smtp.gmail.com"),
+        ("SMTP_PORT", "SMTP порт", False, "465"),
+        ("IMAP_HOST", "IMAP сервер", False, "imap.gmail.com"),
+    ]),
 ]
+REQUIRED = {"GOOGLE_PLACES_KEY": "Google Places API key", "EMAIL_USER": "Gmail-адреса",
+            "EMAIL_PASS": "пароль застосунку Gmail"}
 
-STATUS_LABELS = {
-    "pending": "У черзі", "sent": "Надіслано", "followed_up": "Нагадали",
-    "replied": "Відповіли", "telegram": "Telegram", "bounced": "Помилка адреси",
-}
+# ---------- кольори (світла тема, темна тема) ----------
+MUTED = ("gray40", "gray62")
+CARD = ("gray95", "gray17")
+CARD_2 = ("gray88", "gray22")
+SIDEBAR = ("gray90", "gray13")
+NAV_ACTIVE = ("gray80", "gray25")
+NAV_HOVER = ("gray84", "gray20")
+TEXT = ("gray10", "gray92")
+SECONDARY = ("gray78", "gray28")
+SECONDARY_HOVER = ("gray70", "gray34")
+GREEN, GREEN_HOVER = ("#2e7d32", "#2e7d32"), ("#1b5e20", "#1b5e20")
+RED, RED_HOVER = ("#c62828", "#8e2b2b"), ("#a51f1f", "#6d1f1f")
+OK_TEXT = ("#2e7d32", "#66bb6a")
+WARN_TEXT = ("#b26a00", "#ffb74d")
+ERR_TEXT = ("#c62828", "#ef5350")
+ACCENT_TEXT = ("#1f6aa5", "#5aa9e6")
 
-ctk.set_appearance_mode("dark")
-ctk.set_default_color_theme("blue")
+QUEUE_LOCK = threading.Lock()  # черга пишеться з інтерфейсу і з потоку надсилання
 
 
 # ---------- конфіг ----------
@@ -75,58 +108,301 @@ def reload_config() -> None:
     O.SENDER_NAME, O.SENDER_TG = g("SENDER_NAME", O.SENDER_NAME), g("SENDER_TG", O.SENDER_TG)
     O.PORTFOLIO = g("PORTFOLIO", O.PORTFOLIO)
     O.TG_BOT_TOKEN, O.TG_CHAT_ID = g("TG_BOT_TOKEN", ""), g("TG_CHAT_ID", "")
-    O.DELAY_MIN, O.DELAY_MAX = int(g("DELAY_MIN", "60")), int(g("DELAY_MAX", "180"))
+    O.DELAY_MIN, O.DELAY_MAX = int(g("DELAY_MIN", "60") or 60), int(g("DELAY_MAX", "180") or 180)
 
 
 def save_env(values: dict) -> None:
     """Оновлює .env, зберігаючи ключі, яких немає у формі."""
     current = dotenv_values(ENV_FILE) if ENV_FILE.exists() else {}
-    current.update({k: v for k, v in values.items()})
+    current.update(values)
     lines = [f"{k}={v}" for k, v in current.items() if v is not None]
     ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+
+def missing_settings() -> list[str]:
+    return [label for key, label in REQUIRED.items() if not os.getenv(key)]
+
+
+# ---------- дані ----------
 
 def today_str() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
+def row_key(r: dict) -> tuple:
+    return (r.get("name") or "").lower(), r.get("website") or ""
+
+
+def read_queue() -> list[dict]:
+    rows = O.read_csv(O.QUEUE)
+    O.ensure_priority(rows)
+    return rows
+
+
+def save_row(r: dict, **fields) -> None:
+    """Оновлює один рядок черги у файлі, не чіпаючи решту.
+
+    Перечитує файл перед записом, тож зміни з інших розділів (і з потоку надсилання) не губляться.
+    """
+    r.update(fields)
+    with QUEUE_LOCK:
+        fresh = O.read_csv(O.QUEUE)
+        key = row_key(r)
+        for f in fresh:
+            if row_key(f) == key:
+                f.update({k: r.get(k, "") for k in O.FIELDS})
+                break
+        else:
+            fresh.append(r)
+        try:
+            O.write_queue(fresh)
+        except PermissionError:
+            raise RuntimeError(f"Не вдалося зберегти {O.QUEUE}: файл відкритий в іншій програмі "
+                               f"(Excel?). Закрий його і повтори.") from None
+
+
+def wants_send(r: dict) -> bool:
+    return (r.get("send") or "yes").strip().lower() == "yes"
+
+
+def new_letter_candidates(rows: list[dict]) -> list[dict]:
+    # Компанії з Telegram — в кінець: їм краще написати в Telegram, а листи спершу тим,
+    # з ким інакше не зв'язатись. Одна компанія — один канал.
+    pool = [r for r in rows if r.get("status") == "pending" and wants_send(r) and r.get("email")]
+    return sorted(pool, key=lambda r: (bool(r.get("telegram")), -int(r.get("priority") or 0)))
+
+
+def followup_candidates(rows: list[dict]) -> list[dict]:
+    cutoff = datetime.now() - timedelta(days=O.FOLLOWUP_DAYS)
+    out = []
+    for r in rows:
+        if r.get("status") != "sent" or r.get("followup_at") or not r.get("sent_at") or not r.get("message_id"):
+            continue
+        try:
+            if datetime.fromisoformat(r["sent_at"]) <= cutoff:
+                out.append(r)
+        except ValueError:
+            pass
+    return out
+
+
+def tg_done_today(rows: list[dict]) -> list[dict]:
+    return [r for r in rows if (r.get("tg_status") or "") == f"sent {today_str()}"]
+
+
+def tg_pool(rows: list[dict]) -> list[dict]:
+    return O.by_priority([r for r in rows if r.get("telegram") and r.get("status") == "pending" and wants_send(r)])
+
+
+def sent_today(rows: list[dict]) -> int:
+    return sum(1 for r in rows if (r.get("sent_at") or "").startswith(today_str()))
+
+
+def collect_stats(tg_per_day: int) -> dict:
+    leads = O.read_csv(O.LEADS)
+    rows = read_queue()
+    known = {r["email"].lower() for r in rows if r.get("email")} | {(r.get("name") or "").lower() for r in rows}
+    unprepared = 0
+    for l in leads:
+        if l.get("status") != "ok":
+            continue
+        em = O.pick_email(l.get("emails", ""))
+        if not (em or l.get("telegram")):
+            continue
+        if (em and em.lower() in known) or (l.get("name") or "").lower() in known:
+            continue
+        unprepared += 1
+    lst = Counter(l.get("status", "") for l in leads)
+    done_tg = len(tg_done_today(rows))
+    return {
+        "leads": len(leads),
+        "leads_email": sum(1 for l in leads if l.get("emails")),
+        "leads_tg": sum(1 for l in leads if l.get("telegram")),
+        "leads_no_contacts": lst.get("no contacts", 0),
+        "leads_unreachable": lst.get("site unreachable", 0),
+        "unprepared": unprepared,
+        "queue": len(rows),
+        "status": Counter(r.get("status") for r in rows),
+        "new": len(new_letter_candidates(rows)),
+        "followup": len(followup_candidates(rows)),
+        "sent_today": sent_today(rows),
+        "tg_done_today": done_tg,
+        "tg_todo": min(len(tg_pool(rows)), max(0, tg_per_day - done_tg)),
+        "tg_pool": len(tg_pool(rows)),
+    }
+
+
+def int_of(entry, default: int) -> int:
+    try:
+        return max(0, int(entry.get()))
+    except ValueError:
+        return default
+
+
+def plural(n: int, one: str, few: str, many: str) -> str:
+    """plural(3, 'лист', 'листи', 'листів') -> '3 листи'"""
+    if n % 10 == 1 and n % 100 != 11:
+        w = one
+    elif 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        w = few
+    else:
+        w = many
+    return f"{n} {w}"
+
+
 # ---------- головне вікно ----------
+
+NAV = [("home", "⌂", "Огляд"), ("search", "⌕", "Пошук компаній"), ("letters", "✉", "Листи"),
+       ("telegram", "➤", "Telegram"), ("replies", "↩", "Відповіді"), ("settings", "⚙", "Налаштування")]
+
 
 class App(ctk.CTk):
     def __init__(self):
         super().__init__()
         reload_config()
+        ctk.set_appearance_mode(os.getenv("UI_THEME", "dark"))
         self.title(APP_TITLE)
-        self.geometry("1180x800")
-        self.minsize(1000, 680)
+        self.geometry("1260x840")
+        self.minsize(1080, 700)
 
         self.events: queue.Queue = queue.Queue()  # повідомлення з фонових потоків
         self.busy = False
+        self.stats: dict = {}
+        self._fonts: dict = {}
+        self._status_reset = None
+        self.current = ""
 
-        self.tabs = ctk.CTkTabview(self, anchor="nw")
-        self.tabs.pack(fill="both", expand=True, padx=12, pady=(8, 4))
-        self.search_tab = SearchTab(self.tabs.add("Пошук"), self)
-        self.letters_tab = LettersTab(self.tabs.add("Листи"), self)
-        self.tg_tab = TelegramTab(self.tabs.add("Telegram"), self)
-        self.replies_tab = RepliesTab(self.tabs.add("Відповіді"), self)
-        self.settings_tab = SettingsTab(self.tabs.add("Налаштування"), self)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        self._build_sidebar()
 
-        bottom = ctk.CTkFrame(self, fg_color="transparent")
-        bottom.pack(fill="x", padx=12, pady=(0, 10))
-        head = ctk.CTkFrame(bottom, fg_color="transparent")
-        head.pack(fill="x")
-        ctk.CTkLabel(head, text="Лог", font=ctk.CTkFont(weight="bold")).pack(side="left")
-        self.status = ctk.CTkLabel(head, text="Готово", text_color="gray70")
-        self.status.pack(side="right")
-        self.progress = ctk.CTkProgressBar(head, width=220)
-        self.progress.set(0)
-        self.progress.pack(side="right", padx=10)
-        self.log_box = ctk.CTkTextbox(bottom, height=150, font=ctk.CTkFont(family="Consolas", size=12))
-        self.log_box.pack(fill="x", pady=(4, 0))
-        self.log_box.configure(state="disabled")
+        self.main = ctk.CTkFrame(self, fg_color="transparent")
+        self.main.grid(row=0, column=1, sticky="nsew", padx=20, pady=(16, 8))
+        self.main.grid_columnconfigure(0, weight=1)
+        self.main.grid_rowconfigure(0, weight=1)
+
+        self._build_log()
+        self._build_statusbar()
+
+        self.pages: dict[str, Page] = {}
+        for key, cls in (("home", HomePage), ("search", SearchPage), ("letters", LettersPage),
+                         ("telegram", TelegramPage), ("replies", RepliesPage), ("settings", SettingsPage)):
+            self.pages[key] = cls(self)
+
+        self.bind("<Control-Return>", lambda e: self.shortcut("approve"))
+        self.bind("<Alt-Right>", lambda e: self.shortcut("later"))
+        self.bind("<Alt-Left>", lambda e: self.shortcut("back"))
 
         self.after(100, self._poll)
         self.refresh_all()
+        self.show_page("home")
+
+    # --- оформлення ---
+
+    def font(self, size: int = 13, weight: str = "normal", family: str | None = None) -> ctk.CTkFont:
+        key = (size, weight, family)
+        if key not in self._fonts:
+            self._fonts[key] = ctk.CTkFont(size=size, weight=weight, **({"family": family} if family else {}))
+        return self._fonts[key]
+
+    def _build_sidebar(self) -> None:
+        sb = ctk.CTkFrame(self, width=220, corner_radius=0, fg_color=SIDEBAR)
+        sb.grid(row=0, column=0, rowspan=3, sticky="nsew")
+        sb.grid_propagate(False)
+        sb.grid_columnconfigure(0, weight=1)
+        sb.grid_rowconfigure(len(NAV) + 2, weight=1)
+        ctk.CTkLabel(sb, text="Lead Finder", font=self.font(20, "bold"), anchor="w").grid(
+            row=0, column=0, sticky="ew", padx=20, pady=(22, 0))
+        ctk.CTkLabel(sb, text="пошук клієнтів і розсилка", text_color=MUTED, anchor="w").grid(
+            row=1, column=0, sticky="ew", padx=20, pady=(0, 18))
+
+        self.nav_buttons, self.nav_badges = {}, {}
+        for i, (key, icon, label) in enumerate(NAV):
+            row = i + 2 if key != "settings" else len(NAV) + 3
+            b = ctk.CTkButton(sb, text=f"  {icon}   {label}", anchor="w", height=40, corner_radius=8,
+                              fg_color="transparent", hover_color=NAV_HOVER, text_color=TEXT,
+                              font=self.font(14), command=lambda k=key: self.show_page(k))
+            b.grid(row=row, column=0, sticky="ew", padx=10, pady=2)
+            badge = ctk.CTkLabel(b, text="", height=20, corner_radius=10, fg_color=("#1f6aa5", "#1f6aa5"),
+                                 text_color="white", font=self.font(11, "bold"))
+            badge.bind("<Button-1>", lambda e, k=key: self.show_page(k))
+            self.nav_buttons[key], self.nav_badges[key] = b, badge
+
+        theme = ctk.CTkSegmentedButton(sb, values=["Темна", "Світла"], command=self.set_theme)
+        theme.set("Світла" if ctk.get_appearance_mode() == "Light" else "Темна")
+        theme.grid(row=len(NAV) + 4, column=0, sticky="ew", padx=16, pady=(8, 18))
+
+    def _build_log(self) -> None:
+        self.log_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.log_frame.grid(row=1, column=1, sticky="ew", padx=20, pady=(0, 6))
+        self.log_frame.grid_columnconfigure(0, weight=1)
+        self.log_box = ctk.CTkTextbox(self.log_frame, height=170, font=self.font(12, family="Consolas"))
+        self.log_box.grid(row=0, column=0, sticky="ew")
+        self.log_box.configure(state="disabled")
+        self.log_frame.grid_remove()
+
+    def _build_statusbar(self) -> None:
+        bar = ctk.CTkFrame(self, height=36, corner_radius=0, fg_color=SIDEBAR)
+        bar.grid(row=2, column=1, sticky="ew")
+        bar.grid_columnconfigure(0, weight=1)
+        self.status = ctk.CTkLabel(bar, text="Готово", anchor="w", text_color=MUTED)
+        self.status.grid(row=0, column=0, sticky="ew", padx=16, pady=6)
+        self.progress = ctk.CTkProgressBar(bar, width=200)
+        self.progress.grid(row=0, column=1, padx=10)
+        self.progress.grid_remove()
+        self.log_btn = ctk.CTkButton(bar, text="Журнал ▴", width=100, height=26, fg_color="transparent",
+                                     hover_color=NAV_HOVER, text_color=TEXT, command=self.toggle_log)
+        self.log_btn.grid(row=0, column=2, padx=8)
+
+    def toggle_log(self, show: bool | None = None) -> None:
+        visible = self.log_frame.winfo_ismapped()
+        show = (not visible) if show is None else show
+        if show:
+            self.log_frame.grid()
+            self.log_btn.configure(text="Журнал ▾")
+        else:
+            self.log_frame.grid_remove()
+            self.log_btn.configure(text="Журнал ▴")
+
+    def set_theme(self, value: str) -> None:
+        mode = "light" if value == "Світла" else "dark"
+        ctk.set_appearance_mode(mode)
+        save_env({"UI_THEME": mode})
+
+    # --- навігація ---
+
+    def show_page(self, key: str) -> None:
+        if self.current == key:
+            return
+        if self.current:
+            self.pages[self.current].frame.grid_remove()
+            self.nav_buttons[self.current].configure(fg_color="transparent")
+        self.current = key
+        self.nav_buttons[key].configure(fg_color=NAV_ACTIVE)
+        for k, badge in self.nav_badges.items():  # фон під круглими кутами значка
+            badge.configure(bg_color=NAV_ACTIVE if k == key else SIDEBAR)
+        page = self.pages[key]
+        page.frame.grid(row=0, column=0, sticky="nsew")
+        page.on_show()
+
+    def shortcut(self, action: str):
+        if self.current == "letters":
+            self.pages["letters"].shortcut(action)
+
+    def update_badges(self) -> None:
+        s = self.stats
+        st = s.get("status", Counter())
+        letters = (s.get("followup", 0) + min(s.get("new", 0), self.pages["letters"].remaining_today())
+                   if "letters" in self.pages else 0)
+        values = {"letters": letters, "telegram": s.get("tg_todo", 0), "replies": st.get("replied", 0),
+                  "settings": "!" if missing_settings() else ""}
+        for key, badge in self.nav_badges.items():
+            v = values.get(key, "")
+            if v:
+                badge.configure(text=f" {v} ", fg_color=RED if v == "!" else ("#1f6aa5", "#1f6aa5"))
+                badge.place(relx=1.0, x=-10, rely=0.5, anchor="e")
+            else:
+                badge.place_forget()
 
     # --- потоки -> інтерфейс ---
 
@@ -136,23 +412,53 @@ class App(ctk.CTk):
     def log(self, text: str) -> None:
         self.post("log", text)
 
+    def notify(self, text: str, level: str = "info") -> None:
+        """Коротке повідомлення в рядку стану (і в журналі). Можна викликати з будь-якого потоку."""
+        self.post("notify", (text, level))
+
+    def _write_log(self, text: str) -> None:
+        self.log_box.configure(state="normal")
+        self.log_box.insert("end", text.rstrip() + "\n")
+        self.log_box.see("end")
+        self.log_box.configure(state="disabled")
+
+    def _show_notice(self, text: str, level: str) -> None:
+        color = {"ok": OK_TEXT, "warn": WARN_TEXT, "error": ERR_TEXT}.get(level, TEXT)
+        icon = {"ok": "✓ ", "warn": "⚠ ", "error": "✕ "}.get(level, "")
+        self.status.configure(text=icon + text.splitlines()[0], text_color=color)
+        self._write_log(icon + text)
+        if level == "error":
+            self.toggle_log(True)
+        if self._status_reset:
+            self.after_cancel(self._status_reset)
+        self._status_reset = self.after(8000, self._reset_status)
+
+    def _reset_status(self) -> None:
+        self._status_reset = None
+        if not self.busy:
+            self.status.configure(text="Готово", text_color=MUTED)
+
     def _poll(self) -> None:
         try:
             while True:
                 kind, payload = self.events.get_nowait()
                 if kind == "log":
-                    self.log_box.configure(state="normal")
-                    self.log_box.insert("end", payload.rstrip() + "\n")
-                    self.log_box.see("end")
-                    self.log_box.configure(state="disabled")
+                    self._write_log(payload)
+                elif kind == "notify":
+                    self._show_notice(*payload)
                 elif kind == "status":
-                    self.status.configure(text=payload)
+                    self.status.configure(text=payload, text_color=TEXT)
                 elif kind == "progress":
+                    if self.progress.cget("mode") != "determinate":
+                        self.progress.stop()
+                        self.progress.configure(mode="determinate")
                     self.progress.set(payload)
                 elif kind == "done":
                     self.busy = False
-                    self.status.configure(text="Готово")
-                    self.progress.set(0)
+                    self.progress.stop()
+                    self.progress.grid_remove()
+                    if not self._status_reset:
+                        self.status.configure(text="Готово", text_color=MUTED)
                     self.refresh_all()
                 elif kind == "call":
                     payload()
@@ -163,25 +469,30 @@ class App(ctk.CTk):
     def run_bg(self, title: str, fn) -> bool:
         """Запускає fn у фоновому потоці. Одночасно лише одна довга операція."""
         if self.busy:
-            self.log("⏳ Зачекай, попередня операція ще виконується")
+            self.notify("Зачекай, попередня операція ще виконується", "warn")
             return False
         self.busy = True
-        self.status.configure(text=title)
+        self.status.configure(text=title + "…", text_color=TEXT)
+        self.progress.configure(mode="indeterminate")
+        self.progress.grid()
+        self.progress.start()
+        for page in self.pages.values():
+            page.on_busy(True)
 
         def worker():
             try:
                 fn()
             except SystemExit as e:
-                self.log(f"❌ {e}")
+                self.notify(str(e).lstrip("❌ "), "error")
             except Exception as e:
-                self.log(f"❌ {type(e).__name__}: {e}")
+                self.notify(f"{type(e).__name__}: {e}", "error")
             finally:
                 self.post("done")
         threading.Thread(target=worker, daemon=True).start()
         return True
 
     def run_script(self, args: list[str]) -> int:
-        """Запускає python-скрипт і передає його вивід у лог (викликати з фонового потоку)."""
+        """Запускає python-скрипт і передає його вивід у журнал (викликати з фонового потоку)."""
         env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         p = subprocess.Popen([sys.executable, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -191,44 +502,266 @@ class App(ctk.CTk):
         return p.wait()
 
     def refresh_all(self) -> None:
-        for tab in (self.search_tab, self.letters_tab, self.tg_tab, self.replies_tab):
-            tab.refresh()
+        tg = self.pages["telegram"].per_day() if "telegram" in self.pages else 5
+        self.stats = collect_stats(tg)
+        for page in self.pages.values():
+            if not self.busy:
+                page.on_busy(False)
+            page.refresh()
+        self.update_badges()
+
+    def guarded(self, fn, *args):
+        """Виконує дію інтерфейсу; помилку показує в рядку стану замість traceback у консолі."""
+        try:
+            return fn(*args)
+        except Exception as e:
+            self.notify(str(e), "error")
+
+
+# ---------- базові віджети ----------
+
+class Page:
+    title = ""
+    subtitle = ""
+
+    def __init__(self, app: App):
+        self.app = app
+        self.frame = ctk.CTkFrame(app.main, fg_color="transparent")
+        self.frame.grid_columnconfigure(0, weight=1)
+        self.frame.grid_rowconfigure(1, weight=1)
+        head = ctk.CTkFrame(self.frame, fg_color="transparent")
+        head.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        head.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(head, text=self.title, font=app.font(24, "bold"), anchor="w").grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(head, text=self.subtitle, text_color=MUTED, anchor="w", justify="left").grid(
+            row=1, column=0, sticky="w")
+        self.actions = ctk.CTkFrame(head, fg_color="transparent", height=1)
+        self.actions.grid(row=0, column=1, rowspan=2, sticky="e")
+        self.body = ctk.CTkFrame(self.frame, fg_color="transparent")
+        self.body.grid(row=1, column=0, sticky="nsew")
+        self.build(self.body)
+
+    def build(self, body) -> None:
+        pass
+
+    def refresh(self) -> None:
+        pass
+
+    def on_show(self) -> None:
+        self.refresh()
+
+    def on_busy(self, busy: bool) -> None:
+        pass
+
+
+def button(parent, text: str, command, kind: str = "primary", **kw) -> ctk.CTkButton:
+    style = {
+        "primary": {},
+        "secondary": {"fg_color": SECONDARY, "hover_color": SECONDARY_HOVER, "text_color": TEXT},
+        "ghost": {"fg_color": "transparent", "hover_color": NAV_HOVER, "text_color": ACCENT_TEXT},
+        "success": {"fg_color": GREEN, "hover_color": GREEN_HOVER},
+        "danger": {"fg_color": "transparent", "hover_color": NAV_HOVER, "text_color": ERR_TEXT,
+                   "border_width": 1, "border_color": ERR_TEXT},
+    }[kind]
+    kw.setdefault("height", 34)
+    return ctk.CTkButton(parent, text=text, command=command, corner_radius=8, **style, **kw)
+
+
+def card(parent, **kw) -> ctk.CTkFrame:
+    return ctk.CTkFrame(parent, fg_color=CARD, corner_radius=12, **kw)
+
+
+def tiles(parent, items: list[tuple[str, object, str]], app: App) -> None:
+    """Ряд плиток з числами: (підпис, значення, пояснення)."""
+    for w in parent.winfo_children():
+        w.destroy()
+    for i, (label, value, hint) in enumerate(items):
+        parent.grid_columnconfigure(i, weight=1, uniform="tile")
+        t = card(parent)
+        t.grid(row=0, column=i, padx=(0 if i == 0 else 8, 0), sticky="nsew")
+        ctk.CTkLabel(t, text=str(value), font=app.font(26, "bold"), anchor="w").pack(fill="x", padx=14, pady=(12, 0))
+        ctk.CTkLabel(t, text=label, anchor="w", font=app.font(13, "bold")).pack(fill="x", padx=14)
+        ctk.CTkLabel(t, text=hint, anchor="w", text_color=MUTED, font=app.font(11), justify="left",
+                     wraplength=125).pack(fill="x", padx=14, pady=(0, 12))
+
+
+# ---------- Огляд ----------
+
+class HomePage(Page):
+    title = "Огляд"
+    subtitle = "Що зробити сьогодні. Виконуй кроки згори вниз."
+
+    def build(self, body) -> None:
+        body.grid_columnconfigure(0, weight=1)
+        self.setup = card(body, border_width=1, border_color=WARN_TEXT)
+        self.setup.grid_columnconfigure(0, weight=1)
+        self.setup_text = ctk.CTkLabel(self.setup, text="", anchor="w", justify="left", text_color=WARN_TEXT,
+                                       font=self.app.font(13, "bold"))
+        self.setup_text.grid(row=0, column=0, sticky="ew", padx=16, pady=14)
+        button(self.setup, "Відкрити налаштування", lambda: self.app.show_page("settings")).grid(
+            row=0, column=1, padx=16)
+
+        ctk.CTkLabel(body, text="Сьогодні", font=self.app.font(16, "bold"), anchor="w").grid(
+            row=1, column=0, sticky="ew", pady=(4, 6))
+        self.tasks = card(body)
+        self.tasks.grid(row=2, column=0, sticky="ew")
+        self.tasks.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(body, text="Воронка", font=self.app.font(16, "bold"), anchor="w").grid(
+            row=3, column=0, sticky="ew", pady=(20, 6))
+        self.funnel = ctk.CTkFrame(body, fg_color="transparent")
+        self.funnel.grid(row=4, column=0, sticky="ew")
+
+    def refresh(self) -> None:
+        s, app = self.app.stats, self.app
+        miss = missing_settings()
+        if miss:
+            self.setup_text.configure(text="Щоб почати, заповни в налаштуваннях: " + ", ".join(miss))
+            self.setup.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        else:
+            self.setup.grid_remove()
+
+        st = s["status"]
+        letters: LettersPage = app.pages["letters"]
+        remaining = letters.remaining_today()
+        tasks = []  # (зроблено?, заголовок, пояснення, кнопка, дія)
+        waiting = st.get("sent", 0) + st.get("followed_up", 0)
+        if waiting:
+            tasks.append((False, "Перевірити відповіді",
+                          f"{plural(waiting, 'компанія чекає', 'компанії чекають', 'компаній чекають')} на відповідь. "
+                          "Подивись, чи хтось відписав.",
+                          "Перевірити пошту", app.pages["replies"].check))
+        if s["followup"]:
+            tasks.append((False, "Надіслати нагадування",
+                          f"{plural(s['followup'], 'компанія мовчить', 'компанії мовчать', 'компаній мовчать')} "
+                          f"{O.FOLLOWUP_DAYS}+ дні після листа.",
+                          "Переглянути", lambda: letters.open_mode(followup=True)))
+        if s["new"] and remaining:
+            tasks.append((False, "Надіслати нові листи",
+                          f"Сьогодні надіслано {s['sent_today']} з {letters.limit()}. "
+                          f"У черзі {plural(s['new'], 'лист', 'листи', 'листів')}.",
+                          "Переглянути листи", lambda: letters.open_mode(followup=False)))
+        elif s["new"]:
+            tasks.append((True, "Нові листи",
+                          f"Денний ліміт виконано: сьогодні надіслано {s['sent_today']}. Продовжиш завтра.",
+                          None, None))
+        if s["tg_todo"]:
+            tasks.append((False, "Написати в Telegram",
+                          f"{plural(s['tg_todo'], 'компанія', 'компанії', 'компаній')} на сьогодні, текст уже готовий.",
+                          "Відкрити список", lambda: app.show_page("telegram")))
+        elif s["tg_done_today"]:
+            tasks.append((True, "Telegram", f"Сьогодні написано {s['tg_done_today']}. На сьогодні все.", None, None))
+        if s["unprepared"]:
+            tasks.append((False, "Скласти листи для нових компаній",
+                          f"У базі {plural(s['unprepared'], 'нова компанія', 'нові компанії', 'нових компаній')} "
+                          "без листа. Програма напише персональні листи (кілька хвилин).",
+                          "Скласти листи", letters.prepare))
+        if not s["new"] and not s["unprepared"] and not s["tg_pool"]:
+            tasks.append((False, "Знайти нові компанії",
+                          "Черга порожня: усім, кого знайшли, вже написали." if s["leads"] else
+                          "База ще порожня. Почни з пошуку агенцій у потрібних містах.",
+                          "До пошуку", lambda: app.show_page("search")))
+        if not any(not t[0] for t in tasks):
+            tasks.append((True, "На сьогодні все зроблено", "Можна повертатися завтра.", None, None))
+
+        for w in self.tasks.winfo_children():
+            w.destroy()
+        for i, (done, title, text, btn, action) in enumerate(tasks):
+            pad = (14 if i == 0 else 6, 14 if i == len(tasks) - 1 else 6)
+            ctk.CTkLabel(self.tasks, text="✓" if done else str(sum(1 for t in tasks[:i + 1] if not t[0])),
+                         width=30, height=30, corner_radius=15, font=app.font(13, "bold"),
+                         fg_color=GREEN if done else ("#1f6aa5", "#1f6aa5"), text_color="white").grid(
+                row=i, column=0, padx=(16, 12), pady=pad)
+            box = ctk.CTkFrame(self.tasks, fg_color="transparent")
+            box.grid(row=i, column=1, sticky="ew", pady=pad)
+            ctk.CTkLabel(box, text=title, anchor="w", font=app.font(14, "bold"),
+                         text_color=MUTED if done else TEXT).pack(fill="x")
+            ctk.CTkLabel(box, text=text, anchor="w", justify="left", text_color=MUTED).pack(fill="x")
+            if btn:
+                button(self.tasks, btn, action, width=170).grid(row=i, column=2, padx=16, pady=pad)
+
+        contacted = sum(st.get(k, 0) for k in ("sent", "followed_up", "replied", "telegram", "bounced"))
+        emailed = st.get("sent", 0) + st.get("followed_up", 0) + st.get("replied", 0)
+        rate = f"{st.get('replied', 0) / emailed:.0%}" if emailed else "—"
+        tiles(self.funnel, [
+            ("У базі", s["leads"], "знайдено пошуком"),
+            ("Готові листи", st.get("pending", 0), "ще не надіслані"),
+            ("Зв'язались", contacted, "лист або Telegram"),
+            ("Нагадали", st.get("followed_up", 0), "надіслано нагадування"),
+            ("Відповіли", st.get("replied", 0), "чекають на тебе"),
+            ("Конверсія", rate, "відповідей на листи"),
+        ], app)
 
 
 # ---------- Пошук ----------
 
-class SearchTab:
-    def __init__(self, parent, app: App):
-        self.app = app
-        parent.grid_columnconfigure((0, 1), weight=1)
-        parent.grid_rowconfigure(1, weight=1)
+class SearchPage(Page):
+    title = "Пошук компаній"
+    subtitle = "Знаходить компанії в Google Maps і збирає з їхніх сайтів email, телефон і соцмережі."
 
-        ctk.CTkLabel(parent, text="Що шукаємо (по рядку)", anchor="w").grid(row=0, column=0, sticky="ew", padx=8)
-        ctk.CTkLabel(parent, text="Міста (по рядку)", anchor="w").grid(row=0, column=1, sticky="ew", padx=8)
-        self.queries = ctk.CTkTextbox(parent)
-        self.queries.grid(row=1, column=0, sticky="nsew", padx=8, pady=4)
-        self.queries.insert("1.0", "\n".join(DEFAULT_QUERIES))
-        self.cities = ctk.CTkTextbox(parent)
-        self.cities.grid(row=1, column=1, sticky="nsew", padx=8, pady=4)
-        self.cities.insert("1.0", "\n".join(DEFAULT_CITIES))
+    def build(self, body) -> None:
+        app = self.app
+        self.stop_flag = threading.Event()
+        body.grid_columnconfigure((0, 1), weight=1, uniform="col")
+        body.grid_rowconfigure(1, weight=1)
 
-        bar = ctk.CTkFrame(parent, fg_color="transparent")
-        bar.grid(row=2, column=0, columnspan=2, sticky="ew", padx=8, pady=8)
-        ctk.CTkLabel(bar, text="Результатів на запит:").pack(side="left")
-        self.max_var = ctk.StringVar(value="20")
-        ctk.CTkOptionMenu(bar, values=["20", "40", "60"], variable=self.max_var, width=80,
-                          command=lambda _: self.update_estimate()).pack(side="left", padx=6)
-        self.estimate = ctk.CTkLabel(bar, text="", text_color="gray70")
-        self.estimate.pack(side="left", padx=12)
-        self.search_btn = ctk.CTkButton(bar, text="🔎  Шукати", width=150, command=self.start)
-        self.search_btn.pack(side="right")
-        ctk.CTkButton(bar, text="Відкрити leads.csv", width=150, fg_color="gray30",
-                      command=lambda: open_file(Path("leads.csv"))).pack(side="right", padx=8)
-
-        self.summary = ctk.CTkLabel(parent, text="", anchor="w", text_color="gray70")
-        self.summary.grid(row=3, column=0, columnspan=2, sticky="ew", padx=8)
-        for box in (self.queries, self.cities):
+        def column(col: int, title: str, hint: str, default: list[str]):
+            c = card(body)
+            c.grid(row=1, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
+            c.grid_columnconfigure(0, weight=1)
+            c.grid_rowconfigure(2, weight=1)
+            head = ctk.CTkFrame(c, fg_color="transparent")
+            head.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 0))
+            ctk.CTkLabel(head, text=title, font=app.font(15, "bold")).pack(side="left")
+            count = ctk.CTkLabel(head, text="", text_color=MUTED)
+            count.pack(side="left", padx=8)
+            ctk.CTkLabel(c, text=hint, text_color=MUTED, anchor="w").grid(row=1, column=0, sticky="ew", padx=14)
+            box = ctk.CTkTextbox(c, font=app.font(13), fg_color=CARD_2)
+            box.grid(row=2, column=0, sticky="nsew", padx=14, pady=8)
+            box.insert("1.0", "\n".join(default))
             box.bind("<KeyRelease>", lambda _e: self.update_estimate())
+            links = ctk.CTkFrame(c, fg_color="transparent")
+            links.grid(row=3, column=0, sticky="ew", padx=8, pady=(0, 8))
+
+            def reset():
+                box.delete("1.0", "end")
+                box.insert("1.0", "\n".join(default))
+                self.update_estimate()
+
+            def clear():
+                box.delete("1.0", "end")
+                self.update_estimate()
+            button(links, "Як було", reset, "ghost", width=80, height=26).pack(side="left")
+            button(links, "Очистити", clear, "ghost", width=80, height=26).pack(side="left")
+            return box, count
+
+        self.queries, self.q_count = column(0, "Що шукати", "Кожен запит з нового рядка", DEFAULT_QUERIES)
+        self.cities, self.c_count = column(1, "Де шукати", "Кожне місто з нового рядка", DEFAULT_CITIES)
+
+        bottom = card(body)
+        bottom.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        bottom.grid_columnconfigure(2, weight=1)
+        ctk.CTkLabel(bottom, text="Компаній на запит:").grid(row=0, column=0, padx=(16, 8), pady=(14, 4))
+        self.max_var = ctk.StringVar(value="20")
+        ctk.CTkSegmentedButton(bottom, values=["20", "40", "60"], variable=self.max_var,
+                               command=lambda _: self.update_estimate()).grid(row=0, column=1, pady=(14, 4))
+        self.estimate = ctk.CTkLabel(bottom, text="", text_color=MUTED, anchor="w", justify="left")
+        self.estimate.grid(row=0, column=2, sticky="ew", padx=16, pady=(14, 4))
+        self.stop_btn = button(bottom, "Зупинити", self.stop_flag.set, "secondary", width=110)
+        self.search_btn = button(bottom, "Знайти компанії", self.start, width=170, height=38,
+                                 font=app.font(14, "bold"))
+        self.search_btn.grid(row=0, column=4, padx=16, pady=(14, 4))
+        self.auto_prepare = ctk.BooleanVar(value=True)
+        ctk.CTkCheckBox(bottom, text="Після пошуку одразу скласти листи для нових компаній",
+                        variable=self.auto_prepare).grid(row=1, column=0, columnspan=3, sticky="w",
+                                                         padx=16, pady=(4, 14))
+
+        ctk.CTkLabel(body, text="База компаній", font=app.font(16, "bold"), anchor="w").grid(
+            row=3, column=0, sticky="w", pady=(18, 6))
+        button(body, "Відкрити таблицю", lambda: open_file(O.LEADS), "ghost", width=140).grid(
+            row=3, column=1, sticky="e", pady=(18, 6))
+        self.base = ctk.CTkFrame(body, fg_color="transparent")
+        self.base.grid(row=4, column=0, columnspan=2, sticky="ew")
         self.update_estimate()
 
     def _lines(self, box) -> list[str]:
@@ -236,222 +769,407 @@ class SearchTab:
 
     def update_estimate(self) -> None:
         q, c = self._lines(self.queries), self._lines(self.cities)
+        self.q_count.configure(text=plural(len(q), "запит", "запити", "запитів"))
+        self.c_count.configure(text=plural(len(c), "місто", "міста", "міст"))
+        n = len(q) * len(c)
         pages = (int(self.max_var.get()) + 19) // 20
-        self.estimate.configure(text=f"{len(q)} × {len(c)} = {len(q) * len(c)} запитів, "
-                                     f"до {len(q) * len(c) * pages} звернень до API")
+        self.estimate.configure(
+            text=f"{plural(n, 'пошук', 'пошуки', 'пошуків')} ({len(q)} × {len(c)}), "
+                 f"до {n * int(self.max_var.get())} компаній, до {n * pages} звернень до Google API.\n"
+                 "Компанії, які вже є в базі, пропускаються.")
 
     def refresh(self) -> None:
-        rows = O.read_csv(Path("leads.csv"))
-        if not rows:
-            self.summary.configure(text="leads.csv ще порожній")
-            return
-        st = Counter(r.get("status", "") for r in rows)
-        self.summary.configure(
-            text=f"У базі: {len(rows)} компаній · з email: {sum(1 for r in rows if r.get('emails'))} · "
-                 f"з Telegram: {sum(1 for r in rows if r.get('telegram'))} · "
-                 f"без контактів: {st.get('no contacts', 0)} · сайт недоступний: {st.get('site unreachable', 0)}")
+        s = self.app.stats
+        tiles(self.base, [
+            ("Усього", s["leads"], "компаній у базі"),
+            ("З email", s["leads_email"], "можна надіслати лист"),
+            ("З Telegram", s["leads_tg"], "можна написати вручну"),
+            ("Без контактів", s["leads_no_contacts"], "на сайті нічого не знайшли"),
+            ("Сайт не відкрився", s["leads_unreachable"], "недоступний під час пошуку"),
+        ], self.app)
+
+    def on_busy(self, busy: bool) -> None:
+        self.search_btn.configure(state="disabled" if busy else "normal")
 
     def start(self) -> None:
         if not os.getenv("GOOGLE_PLACES_KEY"):
-            self.app.log("❌ Додай Google Places API key у вкладці «Налаштування»")
+            self.app.notify("Спершу додай Google Places API key у «Налаштуваннях»", "warn")
+            self.app.show_page("settings")
             return
         queries, cities, mx = self._lines(self.queries), self._lines(self.cities), self.max_var.get()
+        if not queries or not cities:
+            self.app.notify("Додай хоча б один запит і одне місто", "warn")
+            return
+        auto = self.auto_prepare.get()
+        self.stop_flag.clear()
 
         def job():
             total = len(cities)
             for i, city in enumerate(cities, 1):
+                if self.stop_flag.is_set():
+                    self.app.notify(f"Пошук зупинено після {i - 1} з {total} міст", "warn")
+                    break
                 self.app.post("status", f"Пошук: {city} ({i}/{total})")
                 self.app.post("progress", (i - 1) / total)
-                args = ["leads.py"]
+                args = ["leads.py", "-o", str(O.LEADS), "--max", mx]
                 for q in queries:
                     args += ["-q", f"{q} {city}"]
-                self.app.run_script(args + ["--max", mx])
-            self.app.post("progress", 1)
-            self.app.log("✅ Пошук завершено. Далі: вкладка «Листи» → «Скласти листи»")
-        self.app.run_bg("Пошук…", job)
+                self.app.run_script(args)
+            else:
+                self.app.post("progress", 1)
+                self.app.notify("Пошук завершено", "ok")
+            if auto and not self.stop_flag.is_set():
+                self.app.post("status", "Складаю листи для нових компаній…")
+                self.app.run_script(["outreach.py", "prepare"])
+                self.app.notify("Пошук завершено, листи складено. Далі: розділ «Листи»", "ok")
+            self.app.post("call", lambda: self.stop_btn.grid_remove())
+
+        if self.app.run_bg("Пошук компаній", job):
+            self.stop_btn.grid(row=0, column=3, pady=(14, 4))
 
 
 # ---------- Листи ----------
 
-class LettersTab:
-    def __init__(self, parent, app: App):
-        self.app = app
+class LettersPage(Page):
+    title = "Листи"
+    subtitle = "Перевір кожен лист, за потреби виправ і схвали. Схвалені листи надсилаються з паузами."
+
+    def build(self, body) -> None:
+        app = self.app
         self.queue_rows: list[dict] = []
         self.candidates: list[dict] = []
         self.idx = 0
         self.approved: list[dict] = []
+        self.history: list[tuple] = []
+        self.sending = False
         self.stop_flag = threading.Event()
 
-        parent.grid_columnconfigure(0, weight=1)
-        parent.grid_rowconfigure(2, weight=1)
+        button(self.actions, "Скласти листи з бази", self.prepare, "secondary", width=180).pack(side="right")
 
-        top = ctk.CTkFrame(parent, fg_color="transparent")
-        top.grid(row=0, column=0, sticky="ew", padx=8, pady=(0, 6))
-        ctk.CTkButton(top, text="Скласти листи з бази", width=170, fg_color="gray30",
-                      command=self.prepare).pack(side="left")
-        self.mode = ctk.CTkSegmentedButton(top, values=["Нові листи", "Нагадування"],
-                                           command=lambda _: self.load())
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_rowconfigure(1, weight=1)
+
+        # --- панель режиму ---
+        bar = ctk.CTkFrame(body, fg_color="transparent")
+        bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        self.mode = ctk.CTkSegmentedButton(bar, values=["Нові листи", "Нагадування"], command=self.change_mode,
+                                           font=app.font(13, "bold"), height=34)
         self.mode.set("Нові листи")
-        self.mode.pack(side="left", padx=12)
-        ctk.CTkLabel(top, text="Ліміт:").pack(side="left")
-        self.limit = ctk.CTkEntry(top, width=50)
-        self.limit.insert(0, "10")
-        self.limit.pack(side="left", padx=4)
-        ctk.CTkButton(top, text="Почати перевірку", width=150, command=self.load).pack(side="left", padx=8)
-        self.today_lbl = ctk.CTkLabel(top, text="", text_color="gray70")
-        self.today_lbl.pack(side="right")
+        self.mode.pack(side="left")
+        self.mode_value = "Нові листи"
+        self.position = ctk.CTkLabel(bar, text="", text_color=MUTED)
+        self.position.pack(side="left", padx=16)
+        self.limit_entry = ctk.CTkEntry(bar, width=50, justify="center")
+        self.limit_entry.insert(0, os.getenv("DAILY_LIMIT") or "10")
+        self.limit_entry.pack(side="right")
+        self.limit_entry.bind("<FocusOut>", lambda e: self.limit_changed())
+        self.limit_entry.bind("<Return>", lambda e: self.limit_changed())
+        ctk.CTkLabel(bar, text="Листів на день:").pack(side="right", padx=8)
 
-        # картка листа
-        info = ctk.CTkFrame(parent)
-        info.grid(row=1, column=0, sticky="ew", padx=8)
-        info.grid_columnconfigure(1, weight=1)
-        self.company = ctk.CTkLabel(info, text="Натисни «Почати перевірку»", anchor="w",
-                                    font=ctk.CTkFont(size=18, weight="bold"))
-        self.company.grid(row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(10, 2))
-        self.meta = ctk.CTkLabel(info, text="", anchor="w", text_color="gray70")
-        self.meta.grid(row=1, column=0, columnspan=2, sticky="ew", padx=12)
-        self.site_btn = ctk.CTkButton(info, text="Відкрити сайт", width=120, fg_color="gray30",
-                                      command=self.open_site)
-        self.site_btn.grid(row=1, column=2, padx=12)
-        ctk.CTkLabel(info, text="Кому:").grid(row=2, column=0, sticky="w", padx=12, pady=4)
-        self.to = ctk.CTkEntry(info)
-        self.to.grid(row=2, column=1, columnspan=2, sticky="ew", padx=12, pady=4)
-        ctk.CTkLabel(info, text="Тема:").grid(row=3, column=0, sticky="w", padx=12, pady=(0, 10))
-        self.subject = ctk.CTkEntry(info)
-        self.subject.grid(row=3, column=1, columnspan=2, sticky="ew", padx=12, pady=(0, 10))
+        # --- картка листа ---
+        self.card = card(body)
+        self.card.grid(row=1, column=0, sticky="nsew")
+        self.card.grid_columnconfigure(1, weight=1)
+        self.card.grid_rowconfigure(4, weight=1)
+        self.company = ctk.CTkLabel(self.card, text="", anchor="w", font=app.font(20, "bold"))
+        self.company.grid(row=0, column=0, columnspan=2, sticky="ew", padx=16, pady=(14, 0))
+        self.site_btn = button(self.card, "Відкрити сайт ↗", self.open_site, "ghost", width=130)
+        self.site_btn.grid(row=0, column=2, padx=12, pady=(14, 0))
+        self.meta = ctk.CTkLabel(self.card, text="", anchor="w", text_color=MUTED, justify="left")
+        self.meta.grid(row=1, column=0, columnspan=3, sticky="ew", padx=16, pady=(0, 10))
+        ctk.CTkLabel(self.card, text="Кому", text_color=MUTED).grid(row=2, column=0, sticky="w", padx=(16, 8), pady=3)
+        self.to = ctk.CTkEntry(self.card, fg_color=CARD_2)
+        self.to.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(0, 16), pady=3)
+        ctk.CTkLabel(self.card, text="Тема", text_color=MUTED).grid(row=3, column=0, sticky="w", padx=(16, 8), pady=3)
+        self.subject = ctk.CTkEntry(self.card, fg_color=CARD_2)
+        self.subject.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(0, 16), pady=3)
+        self.body_box = ctk.CTkTextbox(self.card, wrap="word", font=app.font(14), fg_color=CARD_2)
+        self.body_box.grid(row=4, column=0, columnspan=3, sticky="nsew", padx=16, pady=(8, 10))
+        for w in (self.body_box, self.to, self.subject):  # щоб Ctrl+Enter не вставляв новий рядок
+            w.bind("<Control-Return>", lambda e: (self.shortcut("approve"), "break")[1])
 
-        self.body = ctk.CTkTextbox(parent, wrap="word", font=ctk.CTkFont(size=14))
-        self.body.grid(row=2, column=0, sticky="nsew", padx=8, pady=6)
+        acts = ctk.CTkFrame(self.card, fg_color="transparent")
+        acts.grid(row=5, column=0, columnspan=3, sticky="ew", padx=16, pady=(0, 6))
+        self.back_btn = button(acts, "← Назад", self.back, "secondary", width=90)
+        self.back_btn.pack(side="left")
+        self.skip_btn = button(acts, "Не писати цій компанії", self.skip, "danger", width=180)
+        self.skip_btn.pack(side="left", padx=8)
+        self.approve_btn = button(acts, "✓  Схвалити", self.approve, "success", width=150, height=38,
+                                  font=app.font(14, "bold"))
+        self.approve_btn.pack(side="right")
+        self.later_btn = button(acts, "Пізніше →", self.later, "secondary", width=110)
+        self.later_btn.pack(side="right", padx=8)
+        ctk.CTkLabel(self.card, text="«Пізніше» — лист лишається в черзі.  «Не писати» — компанія зникає з черги назавжди.\n"
+                                     "Клавіші: Ctrl+Enter — схвалити,  Alt+→ — пізніше,  Alt+← — назад.",
+                     justify="left",
+                     text_color=MUTED, font=app.font(11), anchor="w").grid(
+            row=6, column=0, columnspan=3, sticky="ew", padx=16, pady=(0, 12))
 
-        actions = ctk.CTkFrame(parent, fg_color="transparent")
-        actions.grid(row=3, column=0, sticky="ew", padx=8, pady=(0, 4))
-        self.approve_btn = ctk.CTkButton(actions, text="✓  Схвалити", width=140, fg_color="#2e7d32",
-                                         hover_color="#1b5e20", command=self.approve)
-        self.approve_btn.pack(side="left")
-        self.later_btn = ctk.CTkButton(actions, text="Пізніше", width=110, fg_color="gray30",
-                                       command=self.later)
-        self.later_btn.pack(side="left", padx=8)
-        self.skip_btn = ctk.CTkButton(actions, text="Пропустити назавжди", width=170, fg_color="#8e2b2b",
-                                      hover_color="#6d1f1f", command=self.skip)
-        self.skip_btn.pack(side="left")
-        self.stop_btn = ctk.CTkButton(actions, text="Зупинити", width=100, fg_color="gray30",
-                                      command=self.stop_flag.set)
-        self.stop_btn.pack(side="right")
-        self.send_btn = ctk.CTkButton(actions, text="📨  Надіслати схвалені (0)", width=220,
-                                      command=self.send)
-        self.send_btn.pack(side="right", padx=8)
-        self.counter = ctk.CTkLabel(actions, text="")
-        self.counter.pack(side="right", padx=12)
-        self.set_card_state(False)
+        # --- порожній стан (замість картки) ---
+        self.empty = card(body)
+        self.empty.grid(row=1, column=0, sticky="nsew")
+        self.empty.grid_columnconfigure(0, weight=1)
+        self.empty.grid_rowconfigure((0, 4), weight=1)
+        self.empty_title = ctk.CTkLabel(self.empty, text="", font=app.font(18, "bold"))
+        self.empty_title.grid(row=1, column=0, padx=24)
+        self.empty_text = ctk.CTkLabel(self.empty, text="", text_color=MUTED, justify="center", wraplength=520)
+        self.empty_text.grid(row=2, column=0, padx=24, pady=(6, 14))
+        self.empty_btn = button(self.empty, "", None, width=200)
+        self.empty_btn.grid(row=3, column=0)
 
-    # --- дані ---
+        # --- схвалені ---
+        side = card(body, width=290)
+        side.grid(row=1, column=1, sticky="nsew", padx=(12, 0))
+        side.grid_propagate(False)
+        side.grid_columnconfigure(0, weight=1)
+        side.grid_rowconfigure(2, weight=1)
+        ctk.CTkLabel(side, text="До відправки", font=app.font(15, "bold"), anchor="w").grid(
+            row=0, column=0, sticky="ew", padx=14, pady=(14, 0))
+        self.side_info = ctk.CTkLabel(side, text="", text_color=MUTED, anchor="w", justify="left", wraplength=260)
+        self.side_info.grid(row=1, column=0, sticky="ew", padx=14)
+        self.approved_list = ctk.CTkScrollableFrame(side, fg_color="transparent")
+        self.approved_list.grid(row=2, column=0, sticky="nsew", padx=6, pady=6)
+        self.approved_list.grid_columnconfigure(0, weight=1)
+        self.send_btn = button(side, "Надіслати", self.send, height=40, font=app.font(14, "bold"))
+        self.send_btn.grid(row=3, column=0, sticky="ew", padx=14)
+        self.send_hint = ctk.CTkLabel(side, text="", text_color=MUTED, font=app.font(11), wraplength=260,
+                                      justify="left", anchor="w")
+        self.send_hint.grid(row=4, column=0, sticky="ew", padx=14, pady=(4, 0))
+        self.stop_btn = button(side, "Зупинити надсилання", self.stop_flag.set, "secondary")
+        self.stop_btn.grid(row=5, column=0, sticky="ew", padx=14, pady=(6, 0))
+        self.stop_btn.grid_remove()
+        ctk.CTkLabel(side, text="", height=6).grid(row=6, column=0)
 
-    def refresh(self) -> None:
-        rows = O.read_csv(O.QUEUE)
-        sent_today = sum(1 for r in rows if (r.get("sent_at") or "").startswith(today_str()))
-        pending = sum(1 for r in rows if r.get("status") == "pending" and r.get("send", "yes") == "yes")
-        self.today_lbl.configure(text=f"Сьогодні надіслано: {sent_today} · у черзі: {pending}")
-
-    def prepare(self) -> None:
-        self.app.run_bg("Складаю листи…",
-                        lambda: self.app.run_script(["outreach.py", "prepare"]))
+    # --- стан ---
 
     def is_followup(self) -> bool:
-        return self.mode.get() == "Нагадування"
+        return self.mode_value == "Нагадування"
+
+    def limit(self) -> int:
+        return int_of(self.limit_entry, 10)
+
+    def remaining_today(self) -> int:
+        """Скільки ще листів можна схвалити сьогодні в поточному режимі."""
+        if self.is_followup():
+            return self.limit()
+        return max(0, self.limit() - self.app.stats.get("sent_today", 0))
+
+    def started(self) -> bool:
+        return bool(self.history or self.approved or self.sending)
+
+    def limit_changed(self) -> None:
+        save_env({"DAILY_LIMIT": str(self.limit())})
+        self.show()
+        self.app.update_badges()
+        self.app.pages["home"].refresh()
+
+    def refresh(self) -> None:
+        s = self.app.stats
+        self.mode.configure(values=[f"Нові листи · {s['new']}" if s["new"] else "Нові листи",
+                                    f"Нагадування · {s['followup']}" if s["followup"] else "Нагадування"])
+        self.mode.set(next(v for v in self.mode.cget("values") if v.startswith(self.mode_value)))
+        if not self.started():
+            self.load()
+        else:
+            self.show()
+
+    def on_show(self) -> None:
+        self.refresh()
+        if self.current() and not self.sending:
+            self.body_box.focus_set()
+
+    def open_mode(self, followup: bool) -> None:
+        self.app.show_page("letters")
+        self.change_mode("Нагадування" if followup else "Нові листи")
+
+    def change_mode(self, value: str) -> None:
+        value = "Нагадування" if value.startswith("Нагадування") else "Нові листи"
+        if value != self.mode_value and self.approved and not self.sending:
+            if not messagebox.askyesno(APP_TITLE, f"Схвалені листи ({len(self.approved)}) ще не надіслано.\n"
+                                                  "Перейти без надсилання? Схвалення скасується."):
+                self.refresh()
+                return
+        if self.sending:
+            self.app.notify("Зачекай, поки завершиться надсилання", "warn")
+            self.refresh()
+            return
+        self.mode_value = value
+        self.history, self.approved = [], []
+        self.refresh()
 
     def load(self) -> None:
-        if self.app.busy:
-            self.app.log("⏳ Зачекай, триває інша операція")
-            return
-        self.queue_rows = O.read_csv(O.QUEUE)
-        O.ensure_priority(self.queue_rows)
-        if self.is_followup():
-            cutoff = datetime.now() - timedelta(days=O.FOLLOWUP_DAYS)
-            self.candidates = [r for r in self.queue_rows if r["status"] == "sent" and not r.get("followup_at")
-                               and r.get("sent_at") and datetime.fromisoformat(r["sent_at"]) <= cutoff]
-        else:
-            # Компанії з Telegram — в кінець: їм краще написати в Telegram (вкладка «Telegram»),
-            # а листи спершу тим, з ким інакше не зв'язатись. Одна компанія — один канал.
-            pool = [r for r in self.queue_rows if r["status"] == "pending"
-                    and r.get("send", "yes").strip().lower() == "yes" and r["email"]]
-            self.candidates = sorted(pool, key=lambda r: (bool(r.get("telegram")), -int(r.get("priority") or 0)))
-        self.idx, self.approved = 0, []
-        if not self.candidates:
-            self.app.log("Нема листів для перевірки" + (" (нагадувати ще рано)" if self.is_followup() else
-                                                         " — натисни «Скласти листи з бази»"))
+        self.queue_rows = read_queue()
+        self.candidates = (followup_candidates(self.queue_rows) if self.is_followup()
+                           else new_letter_candidates(self.queue_rows))
+        self.idx, self.approved, self.history = 0, [], []
         self.show()
-
-    def make_msg(self, r: dict):
-        if self.is_followup():
-            subj = r["subject"] if r["subject"].lower().startswith("re:") else f"Re: {r['subject']}"
-            return O.build(r["email"], subj, r.get("fu_body") or O.render(O.FOLLOWUP, r), r["message_id"])
-        return O.build(r["email"], r["subject"], r["body"])
-
-    def limit_value(self) -> int:
-        try:
-            return max(1, int(self.limit.get()))
-        except ValueError:
-            return 10
 
     def current(self) -> dict | None:
         return self.candidates[self.idx] if self.idx < len(self.candidates) else None
 
-    # --- картка ---
+    def make_msg(self, r: dict, followup: bool | None = None):
+        followup = self.is_followup() if followup is None else followup
+        if followup:
+            subj = r["subject"] if r["subject"].lower().startswith("re:") else f"Re: {r['subject']}"
+            return O.build(r["email"], subj, r.get("fu_body") or O.render(O.FOLLOWUP, r), r["message_id"])
+        return O.build(r["email"], r["subject"], r["body"])
 
-    def set_card_state(self, enabled: bool) -> None:
-        state = "normal" if enabled else "disabled"
-        for w in (self.approve_btn, self.later_btn, self.skip_btn, self.site_btn):
-            w.configure(state=state)
+    # --- відображення ---
+
+    def show_empty(self, title: str, text: str, btn: str | None = None, action=None) -> None:
+        self.card.grid_remove()
+        self.empty.grid()
+        self.empty_title.configure(text=title)
+        self.empty_text.configure(text=text)
+        if btn:
+            self.empty_btn.configure(text=btn, command=action)
+            self.empty_btn.grid()
+        else:
+            self.empty_btn.grid_remove()
 
     def show(self) -> None:
-        self.send_btn.configure(text=f"📨  Надіслати схвалені ({len(self.approved)})")
+        self.update_side()
         r = self.current()
-        full = len(self.approved) >= self.limit_value()
+        cap = self.remaining_today()
+        s = self.app.stats
+        n = len(self.candidates)
+        self.position.configure(text=f"Лист {min(self.idx + 1, n)} з {n}" if n else "")
+
+        if self.sending:
+            self.show_empty("Надсилаю листи…", "Прогрес видно праворуч і в рядку стану внизу. "
+                                               "Можна працювати в інших розділах.")
+            return
+        if r is None or len(self.approved) >= cap:
+            if not self.candidates and self.is_followup():
+                self.show_empty("Нагадувати поки нікому",
+                                f"Нагадування з'являються тут через {O.FOLLOWUP_DAYS} дні після листа, "
+                                "якщо компанія не відповіла. Надсилається в тому ж ланцюжку листів.")
+            elif not self.candidates and s["unprepared"]:
+                self.show_empty("Черга листів порожня",
+                                f"У базі {plural(s['unprepared'], 'нова компанія', 'нові компанії', 'нових компаній')} "
+                                "без листа. Програма складе персональні листи за кілька хвилин.",
+                                "Скласти листи", self.prepare)
+            elif not self.candidates:
+                self.show_empty("Черга листів порожня", "Усім компаніям з бази вже написали. Знайди нові.",
+                                "До пошуку", lambda: self.app.show_page("search"))
+            elif cap == 0 and not self.approved:
+                self.show_empty("Денний ліміт виконано",
+                                f"Сьогодні вже надіслано {plural(s['sent_today'], 'лист', 'листи', 'листів')}. "
+                                "Продовжуй завтра або збільш ліміт угорі праворуч.")
+            elif self.approved:
+                self.show_empty("Готово до відправки" if r else "Ти переглянув усі листи",
+                                f"Схвалено {plural(len(self.approved), 'лист', 'листи', 'листів')}. "
+                                "Натисни «Надіслати» праворуч." +
+                                (" Решту переглянеш наступного разу." if r else ""),
+                                "← Повернутися до останнього", self.back)
+            else:
+                self.show_empty("Ти переглянув усі листи", "Листи, відкладені на «Пізніше», з'являться знову "
+                                                           "наступного разу.", "Почати спочатку", self.load)
+            return
+
+        self.empty.grid_remove()
+        self.card.grid()
+        m = self.make_msg(r)
+        self.company.configure(text=r.get("short_name") or r.get("name"))
+        parts = [r.get("name", ""), r.get("city", ""), r.get("services") or "послуги не визначені",
+                 f"★ {r.get('rating') or '—'} ({r.get('reviews') or 0} відгуків)"]
+        if r.get("telegram"):
+            parts.append("є Telegram")
+        if self.is_followup():
+            parts.append(f"лист надіслано {r.get('sent_at', '')[:10]}")
+        self.meta.configure(text="  ·  ".join(p for p in parts if p))
+        self.site_btn.configure(state="normal" if r.get("website") else "disabled")
         self.subject.configure(state="normal")
         for w in (self.to, self.subject):
             w.delete(0, "end")
-        self.body.delete("1.0", "end")
-        if r is None or full:
-            msg = "Ліміт набрано, тисни «Надіслати схвалені»" if full else "Більше листів немає"
-            self.company.configure(text=msg if self.candidates else "Натисни «Почати перевірку»")
-            self.meta.configure(text="")
-            self.counter.configure(text=f"Схвалено {len(self.approved)}/{self.limit_value()}")
-            self.set_card_state(False)
-            return
-        self.set_card_state(True)
-        m = self.make_msg(r)
-        self.company.configure(text=r.get("short_name") or r.get("name"))
-        svc = r.get("services") or "послуги не визначені"
-        self.meta.configure(text=f"{r.get('name', '')}  ·  {r.get('city', '')}  ·  {svc}  ·  "
-                                 f"priority {r.get('priority', '-')}  ·  ★ {r.get('rating') or '-'} "
-                                 f"({r.get('reviews') or 0})")
         self.to.insert(0, r["email"])
         self.subject.insert(0, str(m["Subject"]))
-        self.body.insert("1.0", m.get_content().rstrip())
         self.subject.configure(state="disabled" if self.is_followup() else "normal")
-        self.counter.configure(text=f"Схвалено {len(self.approved)}/{self.limit_value()} · "
-                                    f"лист {self.idx + 1} з {len(self.candidates)}")
+        self.body_box.delete("1.0", "end")
+        self.body_box.insert("1.0", m.get_content().rstrip())
+        self.back_btn.configure(state="normal" if self.history else "disabled")
+
+    def update_side(self) -> None:
+        for w in self.approved_list.winfo_children():
+            w.destroy()
+        cap = self.remaining_today()
+        for i, r in enumerate(self.approved):
+            line = ctk.CTkFrame(self.approved_list, fg_color=CARD_2, corner_radius=8)
+            line.grid(row=i, column=0, sticky="ew", pady=2)
+            line.grid_columnconfigure(0, weight=1)
+            mark = r.get("_sent", "")
+            ctk.CTkLabel(line, text=f"{mark} {r.get('short_name') or r.get('name')}".strip(), anchor="w").grid(
+                row=0, column=0, sticky="ew", padx=10, pady=(4, 0))
+            ctk.CTkLabel(line, text=r["email"], anchor="w", text_color=MUTED, font=self.app.font(11)).grid(
+                row=1, column=0, sticky="ew", padx=10, pady=(0, 4))
+            if not self.sending:
+                ctk.CTkButton(line, text="✕", width=26, height=26, fg_color="transparent", hover_color=NAV_HOVER,
+                              text_color=MUTED, command=lambda r=r: self.unapprove(r)).grid(
+                    row=0, column=1, rowspan=2, padx=4)
+        n = len(self.approved)
+        kind = "нагадування" if self.is_followup() else "лист"
+        if self.sending:
+            self.side_info.configure(text="Надсилання…")
+        elif n:
+            self.side_info.configure(text=f"Схвалено {n} з {cap} на сьогодні")
+        else:
+            self.side_info.configure(text=f"Схвалюй листи зліва, вони з'являться тут. "
+                                          f"Сьогодні можна ще {cap}.")
+        word = (plural(n, "нагадування", "нагадування", "нагадувань") if kind == "нагадування"
+                else plural(n, "лист", "листи", "листів"))
+        self.send_btn.configure(text=f"Надіслати {word}" if n else "Надіслати",
+                                state="normal" if n and not self.sending else "disabled")
+        if n and not self.sending:
+            mins = round((n - 1) * (O.DELAY_MIN + O.DELAY_MAX) / 2 / 60)
+            self.send_hint.configure(text=f"З {O.EMAIL_USER or '— (пошту не налаштовано)'}. "
+                                          f"Пауза між листами {O.DELAY_MIN}–{O.DELAY_MAX} с"
+                                          + (f", разом ≈ {mins} хв." if mins else "."))
+        else:
+            self.send_hint.configure(text="")
+
+    # --- дії з карткою ---
+
+    def shortcut(self, action: str) -> None:
+        if self.sending or not self.card.winfo_ismapped():
+            if action == "back" and self.history and not self.sending:
+                self.back()
+            return
+        {"approve": self.approve, "later": self.later, "back": self.back}[action]()
 
     def save_edits(self, r: dict) -> None:
-        r["email"] = self.to.get().strip()
-        body = self.body.get("1.0", "end").rstrip()
+        fields = {"email": self.to.get().strip()}
+        body = self.body_box.get("1.0", "end").rstrip()
         if self.is_followup():
-            if body != O.render(O.FOLLOWUP, r):
-                r["fu_body"] = body
+            if body != O.render(O.FOLLOWUP, r).rstrip():
+                fields["fu_body"] = body
         else:
-            r["subject"], r["body"] = self.subject.get().strip(), body
+            fields.update(subject=self.subject.get().strip(), body=body)
+        if any(r.get(k, "") != v for k, v in fields.items()):
+            save_row(r, **fields)
 
     def approve(self) -> None:
         r = self.current()
         if not r:
             return
-        self.save_edits(r)
-        O.write_queue(self.queue_rows)
+        if "@" not in self.to.get():
+            self.app.notify("Перевір адресу в полі «Кому»", "warn")
+            return
+        try:
+            self.save_edits(r)
+        except RuntimeError as e:
+            self.app.notify(str(e), "error")
+            return
         self.approved.append(r)
+        self.history.append(("approve", r, {}))
         self.idx += 1
         self.show()
+        self.app.update_badges()
 
     def later(self) -> None:
+        r = self.current()
+        if not r:
+            return
+        self.history.append(("later", r, {}))
         self.idx += 1
         self.show()
 
@@ -459,13 +1177,41 @@ class LettersTab:
         r = self.current()
         if not r:
             return
-        if self.is_followup():
-            r["followup_at"] = "skipped"
-        else:
-            r["send"] = "no"
-        O.write_queue(self.queue_rows)
-        self.app.log(f"⏭ Пропущено назавжди: {r.get('short_name')}")
+        field = "followup_at" if self.is_followup() else "send"
+        prev = {field: r.get(field, "")}
+        try:
+            save_row(r, **{field: "skipped" if self.is_followup() else "no"})
+        except RuntimeError as e:
+            self.app.notify(str(e), "error")
+            return
+        self.history.append(("skip", r, prev))
+        self.app.notify(f"Більше не писатимемо: {r.get('short_name')}. Скасувати — «← Назад»")
         self.idx += 1
+        self.show()
+
+    def back(self) -> None:
+        if not self.history:
+            return
+        action, r, prev = self.history.pop()
+        if action == "approve" and r in self.approved:
+            self.approved.remove(r)
+        elif action == "skip":
+            try:
+                save_row(r, **prev)
+            except RuntimeError as e:
+                self.app.notify(str(e), "error")
+        self.idx = self.candidates.index(r) if r in self.candidates else max(0, self.idx - 1)
+        self.show()
+
+    def unapprove(self, r: dict) -> None:
+        if r in self.approved:
+            self.approved.remove(r)
+        # повертаємо лист у перегляд: ставимо його перед поточним
+        if r in self.candidates:
+            self.candidates.remove(r)
+            self.idx = max(0, self.idx - 1)
+            self.candidates.insert(self.idx, r)
+        self.history = [h for h in self.history if h[1] is not r]
         self.show()
 
     def open_site(self) -> None:
@@ -473,44 +1219,65 @@ class LettersTab:
         if r and r.get("website"):
             webbrowser.open(r["website"])
 
+    def prepare(self) -> None:
+        def job():
+            self.app.run_script(["outreach.py", "prepare"])
+            self.app.notify("Листи складено", "ok")
+        self.app.run_bg("Складаю листи (визначаю послуги на сайтах, кілька хвилин)", job)
+
     # --- надсилання ---
 
     def send(self) -> None:
         if not self.approved:
-            self.app.log("Спершу схвали хоча б один лист")
             return
         if not (O.EMAIL_USER and O.EMAIL_PASS):
-            self.app.log("❌ Додай Gmail і пароль застосунку у вкладці «Налаштування»")
+            self.app.notify("Додай Gmail і пароль застосунку в «Налаштуваннях»", "warn")
+            self.app.show_page("settings")
             return
-        batch, followup, rows = list(self.approved), self.is_followup(), self.queue_rows
+        if self.app.busy:
+            self.app.notify("Зачекай, поки завершиться попередня операція", "warn")
+            return
+        n = len(self.approved)
+        what = (plural(n, "нагадування", "нагадування", "нагадувань") if self.is_followup()
+                else plural(n, "лист", "листи", "листів"))
+        if not messagebox.askyesno(APP_TITLE, f"Надіслати {what} з {O.EMAIL_USER}?\n\n"
+                                              f"Між листами буде пауза {O.DELAY_MIN}–{O.DELAY_MAX} с. "
+                                              "Надсилання можна зупинити."):
+            return
+        batch, followup = list(self.approved), self.is_followup()
         self.stop_flag.clear()
-        self.set_card_state(False)
-        self.send_btn.configure(state="disabled")
+
+        def mark(r, sign):
+            r["_sent"] = sign
+            self.app.post("call", self.update_side)
 
         def job():
             smtp = O.smtp_connect()
+            sent = 0
             try:
                 for i, r in enumerate(batch, 1):
                     if self.stop_flag.is_set():
-                        self.app.log("⏹ Зупинено. Решта схвалених листів лишилась у черзі")
+                        self.app.notify(f"Зупинено. Надіслано {sent}, решта лишилась у черзі", "warn")
                         break
-                    msg = self.make_msg_for(r, followup)
+                    self.app.post("status", f"Надсилаю {i}/{len(batch)}: {r.get('short_name')}")
+                    msg = self.make_msg(r, followup)
                     try:
                         smtp.send_message(msg)
                     except O.smtplib.SMTPServerDisconnected:
                         smtp = O.smtp_connect()
                         smtp.send_message(msg)
                     except O.smtplib.SMTPRecipientsRefused:
-                        r["status"] = "bounced"
-                        O.write_queue(rows)
-                        self.app.log(f"⚠ Адреса не існує: {r['email']}")
+                        save_row(r, status="bounced")
+                        mark(r, "✕")
+                        self.app.notify(f"Адреса не існує: {r['email']}", "warn")
                         continue
                     now = datetime.now().isoformat(timespec="minutes")
                     if followup:
-                        r.update(status="followed_up", followup_at=now)
+                        save_row(r, status="followed_up", followup_at=now)
                     else:
-                        r.update(status="sent", sent_at=now, message_id=msg["Message-ID"])
-                    O.write_queue(rows)
+                        save_row(r, status="sent", sent_at=now, message_id=msg["Message-ID"])
+                    sent += 1
+                    mark(r, "✓")
                     self.app.log(f"📨 {i}/{len(batch)} → {r.get('short_name')} <{r['email']}>")
                     self.app.post("progress", i / len(batch))
                     if i < len(batch):
@@ -518,199 +1285,298 @@ class LettersTab:
                         for left in range(wait, 0, -1):  # пауза, яку можна перервати
                             if self.stop_flag.is_set():
                                 break
-                            self.app.post("status", f"Наступний лист через {left} с")
+                            self.app.post("status", f"Надіслано {i}/{len(batch)}. Наступний лист через {left} с")
                             time.sleep(1)
+                else:
+                    self.app.notify(f"Надіслано {plural(sent, 'лист', 'листи', 'листів')}", "ok")
             finally:
                 try:
                     smtp.quit()
                 except Exception:
                     pass
-            self.app.log("✅ Надсилання завершено")
-            self.app.post("call", self.after_send)
-        self.app.run_bg("Надсилаю…", job)
+                self.app.post("call", self.after_send)
 
-    def make_msg_for(self, r: dict, followup: bool):
-        if followup:
-            subj = r["subject"] if r["subject"].lower().startswith("re:") else f"Re: {r['subject']}"
-            return O.build(r["email"], subj, r.get("fu_body") or O.render(O.FOLLOWUP, r), r["message_id"])
-        return O.build(r["email"], r["subject"], r["body"])
+        if self.app.run_bg("Надсилаю листи", job):
+            self.sending = True
+            self.stop_btn.grid()
+            self.show()
 
     def after_send(self) -> None:
-        self.send_btn.configure(state="normal")
-        self.approved = []
-        self.candidates, self.idx = [], 0
-        self.show()
+        self.sending = False
+        self.stop_btn.grid_remove()
+        for r in self.approved:
+            r.pop("_sent", None)
+        self.approved, self.history = [], []
+        self.load()
 
 
 # ---------- Telegram ----------
 
-class TelegramTab:
-    def __init__(self, parent, app: App):
-        self.app = app
-        parent.grid_columnconfigure(0, weight=1)
-        parent.grid_rowconfigure(1, weight=1)
-        top = ctk.CTkFrame(parent, fg_color="transparent")
-        top.grid(row=0, column=0, sticky="ew", padx=8)
-        ctk.CTkLabel(top, text="Кому написати в Telegram сьогодні. Перевір, що акаунт справді належить "
-                               "компанії, скопіюй текст і надішли сам.", text_color="gray70").pack(side="left")
-        ctk.CTkButton(top, text="Оновити", width=100, fg_color="gray30", command=self.refresh).pack(side="right")
-        self.n = ctk.CTkEntry(top, width=50)
-        self.n.insert(0, "5")
-        self.n.pack(side="right", padx=6)
-        ctk.CTkLabel(top, text="Скільки:").pack(side="right")
-        self.list = ctk.CTkScrollableFrame(parent)
-        self.list.grid(row=1, column=0, sticky="nsew", padx=8, pady=8)
-        self.list.grid_columnconfigure(0, weight=1)
+class TelegramPage(Page):
+    title = "Telegram"
+    subtitle = "Компанії, яким краще написати в Telegram. Текст уже готовий, надсилаєш сам."
+
+    def build(self, body) -> None:
+        app = self.app
         self.rows: list[dict] = []
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_rowconfigure(2, weight=1)
+
+        bar = ctk.CTkFrame(body, fg_color="transparent")
+        bar.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        self.progress = ctk.CTkLabel(bar, text="", font=app.font(14, "bold"))
+        self.progress.pack(side="left")
+        self.n = ctk.CTkEntry(bar, width=50, justify="center")
+        self.n.insert(0, os.getenv("TG_PER_DAY") or "5")
+        self.n.pack(side="right")
+        self.n.bind("<FocusOut>", lambda e: self.per_day_changed())
+        self.n.bind("<Return>", lambda e: self.per_day_changed())
+        ctk.CTkLabel(bar, text="Повідомлень на день:").pack(side="right", padx=8)
+
+        steps = card(body)
+        steps.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        for i, text in enumerate(["Натисни «Відкрити й скопіювати»: текст скопіюється, відкриється чат.",
+                                  "Переконайся, що акаунт справді належить компанії. Встав текст (Ctrl+V) і надішли.",
+                                  "Натисни «Написав». Якщо акаунт чужий — «Не той акаунт», компанії підемо листом."], 1):
+            ctk.CTkLabel(steps, text=f"{i}.  {text}", anchor="w", text_color=MUTED).pack(
+                fill="x", padx=16, pady=(10 if i == 1 else 0, 10 if i == 3 else 2))
+
+        self.list = ctk.CTkScrollableFrame(body, fg_color="transparent")
+        self.list.grid(row=2, column=0, sticky="nsew")
+        self.list.grid_columnconfigure(0, weight=1)
+
+    def per_day(self) -> int:
+        return int_of(self.n, 5)
+
+    def per_day_changed(self) -> None:
+        save_env({"TG_PER_DAY": str(self.per_day())})
+        self.app.refresh_all()
 
     def refresh(self) -> None:
         for w in self.list.winfo_children():
             w.destroy()
-        self.rows = O.read_csv(O.QUEUE)
-        O.ensure_priority(self.rows)
-        try:
-            n = int(self.n.get())
-        except ValueError:
-            n = 5
-        done_today = [r for r in self.rows if (r.get("tg_status") or "").endswith(today_str())]
-        todo = O.by_priority([r for r in self.rows if r.get("telegram") and r["status"] == "pending"
-                              and r.get("send", "yes") == "yes"])[:max(0, n - len(done_today))]
-        if done_today:
-            ctk.CTkLabel(self.list, text=f"✓ Сьогодні вже написав: {len(done_today)}",
-                         text_color="#66bb6a").grid(sticky="w", padx=6, pady=4)
+        self.rows = read_queue()
+        done = len(tg_done_today(self.rows))
+        n = self.per_day()
+        todo = tg_pool(self.rows)[:max(0, n - done)]
+        self.progress.configure(text=f"Сьогодні написано {done} з {n}",
+                                text_color=OK_TEXT if done >= n else TEXT)
         if not todo:
-            ctk.CTkLabel(self.list, text="На сьогодні все" if done_today else "Немає компаній з Telegram у черзі",
-                         text_color="gray70").grid(sticky="w", padx=6, pady=8)
+            box = card(self.list)
+            box.grid(sticky="ew", pady=4)
+            if done >= n and tg_pool(self.rows):
+                title, text = "На сьогодні все ✓", "Наступні компанії з'являться завтра. Або збільш кількість угорі."
+            else:
+                title, text = "Немає компаній з Telegram", ("Нові з'являться після пошуку і складання листів. "
+                                                             "Компаніям без Telegram пишемо листом.")
+            ctk.CTkLabel(box, text=title, font=self.app.font(16, "bold")).pack(pady=(24, 4))
+            ctk.CTkLabel(box, text=text, text_color=MUTED).pack(pady=(0, 24))
         for r in todo:
             self._card(r)
 
     def _card(self, r: dict) -> None:
-        card = ctk.CTkFrame(self.list)
-        card.grid(sticky="ew", padx=4, pady=6)
-        card.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(card, text=r.get("short_name") or r.get("name"), anchor="w",
-                     font=ctk.CTkFont(size=16, weight="bold")).grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 0))
-        ctk.CTkLabel(card, text=f"{r['telegram']}  ·  {r.get('city', '')}  ·  priority {r.get('priority')}",
-                     anchor="w", text_color="gray70").grid(row=1, column=0, sticky="ew", padx=12)
-        text = ctk.CTkTextbox(card, height=110, wrap="word")
-        text.grid(row=2, column=0, columnspan=2, sticky="ew", padx=12, pady=6)
+        app = self.app
+        c = card(self.list)
+        c.grid(sticky="ew", pady=5)
+        c.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(c, text=r.get("short_name") or r.get("name"), anchor="w", font=app.font(16, "bold")).grid(
+            row=0, column=0, sticky="ew", padx=16, pady=(12, 0))
+        meta = "  ·  ".join(p for p in (r["telegram"].replace("https://", ""), r.get("city", ""),
+                                        r.get("services", ""), f"★ {r.get('rating') or '—'}") if p)
+        ctk.CTkLabel(c, text=meta, anchor="w", text_color=MUTED).grid(row=1, column=0, sticky="ew", padx=16)
+        text = ctk.CTkTextbox(c, height=135, wrap="word", fg_color=CARD_2)
+        text.grid(row=2, column=0, columnspan=2, sticky="ew", padx=16, pady=8)
         text.insert("1.0", r.get("tg_text", ""))
-        btns = ctk.CTkFrame(card, fg_color="transparent")
-        btns.grid(row=0, column=1, rowspan=2, padx=12, pady=(10, 0))
+        btns = ctk.CTkFrame(c, fg_color="transparent")
+        btns.grid(row=3, column=0, columnspan=2, sticky="ew", padx=16, pady=(0, 12))
 
-        def copy():
-            self.app.clipboard_clear()
-            self.app.clipboard_append(text.get("1.0", "end").strip())
-            self.app.log(f"📋 Текст для {r.get('short_name')} скопійовано")
+        def open_copy():
+            app.clipboard_clear()
+            app.clipboard_append(text.get("1.0", "end").strip())
+            webbrowser.open(r["telegram"])
+            app.notify(f"Текст для {r.get('short_name')} скопійовано, встав його в чат (Ctrl+V)", "ok")
 
-        def mark(status: str, tg_status: str):
-            r.update(status=status, tg_status=tg_status)
-            if status == "pending":
-                r["send"] = "no"
-            O.write_queue(self.rows)
-            self.app.refresh_all()
+        def done():
+            app.guarded(save_row, r, status="telegram", tg_status=f"sent {today_str()}")
+            app.refresh_all()
 
-        ctk.CTkButton(btns, text="Відкрити", width=90, command=lambda: webbrowser.open(r["telegram"])).pack(side="left", padx=3)
-        ctk.CTkButton(btns, text="Копіювати", width=90, fg_color="gray30", command=copy).pack(side="left", padx=3)
-        ctk.CTkButton(btns, text="✓ Написав", width=90, fg_color="#2e7d32", hover_color="#1b5e20",
-                      command=lambda: mark("telegram", f"sent {today_str()}")).pack(side="left", padx=3)
-        ctk.CTkButton(btns, text="Не те", width=70, fg_color="#8e2b2b", hover_color="#6d1f1f",
-                      command=lambda: mark("pending", f"wrong {today_str()}")).pack(side="left", padx=3)
+        def wrong():
+            app.guarded(save_row, r, telegram="", tg_status=f"wrong {today_str()}")
+            app.notify(f"{r.get('short_name')}: Telegram прибрано" +
+                       (", компанія лишилась у черзі листів" if r.get("email") else ""))
+            app.refresh_all()
+
+        button(btns, "Відкрити й скопіювати", open_copy, width=180).pack(side="left")
+        if r.get("website"):
+            button(btns, "Сайт ↗", lambda: webbrowser.open(r["website"]), "ghost", width=80).pack(side="left", padx=6)
+        button(btns, "✓  Написав", done, "success", width=120).pack(side="right")
+        button(btns, "Не той акаунт", wrong, "secondary", width=130).pack(side="right", padx=8)
 
 
 # ---------- Відповіді ----------
 
-class RepliesTab:
-    def __init__(self, parent, app: App):
-        self.app = app
-        parent.grid_columnconfigure(0, weight=1)
-        parent.grid_rowconfigure(2, weight=1)
-        top = ctk.CTkFrame(parent, fg_color="transparent")
-        top.grid(row=0, column=0, sticky="ew", padx=8)
-        ctk.CTkButton(top, text="📥  Перевірити відповіді", width=200, command=self.check).pack(side="left")
-        ctk.CTkLabel(top, text="Шукає у вхідних Gmail листи від компаній, яким ти писав",
-                     text_color="gray70").pack(side="left", padx=12)
-        self.tiles = ctk.CTkFrame(parent, fg_color="transparent")
-        self.tiles.grid(row=1, column=0, sticky="ew", padx=4, pady=10)
-        self.replied = ctk.CTkScrollableFrame(parent, label_text="Відповіли: відповідай їм вручну з пошти")
-        self.replied.grid(row=2, column=0, sticky="nsew", padx=8, pady=(0, 8))
+class RepliesPage(Page):
+    title = "Відповіді"
+    subtitle = "Шукає у вхідних Gmail листи від компаній, яким ти писав. Відповідай їм зі своєї пошти."
+
+    def build(self, body) -> None:
+        self.check_btn = button(self.actions, "Перевірити пошту", self.check, width=170, height=38,
+                                font=self.app.font(14, "bold"))
+        self.check_btn.pack(side="right")
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_rowconfigure(1, weight=1)
+        self.tiles = ctk.CTkFrame(body, fg_color="transparent")
+        self.tiles.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        self.list = ctk.CTkScrollableFrame(body, fg_color="transparent")
+        self.list.grid(row=1, column=0, sticky="nsew")
+        self.list.grid_columnconfigure(0, weight=1)
+
+    def on_busy(self, busy: bool) -> None:
+        self.check_btn.configure(state="disabled" if busy else "normal")
 
     def refresh(self) -> None:
+        app = self.app
         rows = O.read_csv(O.QUEUE)
         st = Counter(r.get("status") for r in rows)
-        for w in self.tiles.winfo_children():
-            w.destroy()
-        contacted = sum(st.get(k, 0) for k in ("sent", "followed_up", "replied", "telegram"))
-        tiles = [("Всього компаній", len(rows)), ("Зв'язались", contacted)]
-        tiles += [(STATUS_LABELS[k], st.get(k, 0)) for k in ("pending", "sent", "followed_up", "replied", "telegram")]
-        rate = f"{st.get('replied', 0) / max(1, st.get('sent', 0) + st.get('followed_up', 0) + st.get('replied', 0)):.0%}"
-        tiles.append(("Відповідей", rate))
-        for i, (label, value) in enumerate(tiles):
-            t = ctk.CTkFrame(self.tiles)
-            t.grid(row=0, column=i, padx=4, sticky="ew")
-            self.tiles.grid_columnconfigure(i, weight=1)
-            ctk.CTkLabel(t, text=str(value), font=ctk.CTkFont(size=24, weight="bold")).pack(padx=10, pady=(10, 0))
-            ctk.CTkLabel(t, text=label, text_color="gray70").pack(padx=10, pady=(0, 10))
+        emailed = st.get("sent", 0) + st.get("followed_up", 0) + st.get("replied", 0)
+        tiles(self.tiles, [
+            ("Чекають відповіді", st.get("sent", 0) + st.get("followed_up", 0), "лист надіслано, тиша"),
+            ("Відповіли", st.get("replied", 0), "напиши їм у відповідь"),
+            ("Конверсія", f"{st.get('replied', 0) / emailed:.0%}" if emailed else "—", "відповідей на листи"),
+            ("Не дійшли", st.get("bounced", 0), "адреса не існує"),
+        ], app)
 
-        for w in self.replied.winfo_children():
+        for w in self.list.winfo_children():
             w.destroy()
-        for r in sorted((r for r in rows if r.get("status") == "replied"),
-                        key=lambda r: r.get("replied_at", ""), reverse=True):
-            line = ctk.CTkFrame(self.replied, fg_color="transparent")
-            line.pack(fill="x", pady=2)
-            ctk.CTkLabel(line, text=f"💬 {r.get('short_name')}", width=260, anchor="w",
-                         font=ctk.CTkFont(weight="bold")).pack(side="left")
-            ctk.CTkLabel(line, text=f"{r['email']}  ·  написав {r.get('sent_at', '')[:10]}  ·  "
-                                    f"відповіли {r.get('replied_at', '')[:10]}", anchor="w").pack(side="left")
+        replied = sorted((r for r in rows if r.get("status") == "replied"),
+                         key=lambda r: r.get("replied_at", ""), reverse=True)
+        ctk.CTkLabel(self.list, text="Хто відповів", font=app.font(16, "bold"), anchor="w").grid(
+            sticky="ew", pady=(0, 6))
+        if not replied:
+            ctk.CTkLabel(self.list, text="Поки нікого. Натисни «Перевірити пошту», щоб оновити.",
+                         text_color=MUTED, anchor="w").grid(sticky="ew")
+        for r in replied:
+            c = card(self.list)
+            c.grid(sticky="ew", pady=3)
+            c.grid_columnconfigure(0, weight=1)
+            ctk.CTkLabel(c, text=r.get("short_name") or r.get("name"), anchor="w", font=app.font(14, "bold")).grid(
+                row=0, column=0, sticky="ew", padx=16, pady=(10, 0))
+            ctk.CTkLabel(c, text=f"{r['email']}  ·  написали {r.get('sent_at', '')[:10]}  ·  "
+                                 f"відповіли {r.get('replied_at', '')[:10]}", anchor="w", text_color=MUTED).grid(
+                row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
+            url = f"https://mail.google.com/mail/u/0/#search/{quote('from:' + r['email'])}"
+            button(c, "Відкрити в Gmail ↗", lambda u=url: webbrowser.open(u), "secondary", width=160).grid(
+                row=0, column=1, rowspan=2, padx=16)
 
     def check(self) -> None:
+        if not (O.EMAIL_USER and O.EMAIL_PASS):
+            self.app.notify("Додай Gmail і пароль застосунку в «Налаштуваннях»", "warn")
+            self.app.show_page("settings")
+            return
+
         def job():
             names = O.cmd_check(None) or []
-            self.app.log(f"💬 Нових відповідей: {len(names)}" + ("".join(f"\n   • {n}" for n in names)))
-        self.app.run_bg("Перевіряю пошту…", job)
+            if names:
+                self.app.notify(f"Нових відповідей: {len(names)} — " + ", ".join(names), "ok")
+            else:
+                self.app.notify("Нових відповідей немає")
+        self.app.run_bg("Перевіряю пошту", job)
 
 
 # ---------- Налаштування ----------
 
-class SettingsTab:
-    def __init__(self, parent, app: App):
-        self.app = app
-        frame = ctk.CTkScrollableFrame(parent)
-        frame.pack(fill="both", expand=True, padx=8, pady=4)
-        frame.grid_columnconfigure(1, weight=1)
+class SettingsPage(Page):
+    title = "Налаштування"
+    subtitle = "Зберігаються лише на цьому комп'ютері, у файлі .env (він не потрапляє в Git)."
+
+    def build(self, body) -> None:
+        app = self.app
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_rowconfigure(0, weight=1)
+        scroll = ctk.CTkScrollableFrame(body, fg_color="transparent")
+        scroll.grid(row=0, column=0, sticky="nsew")
+        scroll.grid_columnconfigure(0, weight=1)
         values = dotenv_values(ENV_FILE) if ENV_FILE.exists() else {}
-        self.entries = {}
-        for i, (key, label, secret) in enumerate(SETTINGS):
-            ctk.CTkLabel(frame, text=label, anchor="w", width=230).grid(row=i, column=0, sticky="w", padx=8, pady=5)
-            e = ctk.CTkEntry(frame, show="•" if secret else "")
-            e.grid(row=i, column=1, sticky="ew", padx=8, pady=5)
-            e.insert(0, values.get(key) or os.getenv(key, ""))
-            self.entries[key] = e
-        n = len(SETTINGS)
-        ctk.CTkLabel(frame, justify="left", anchor="w", text_color="gray70", text=(
-            "Пароль застосунку Gmail: myaccount.google.com → Безпека → Двоетапна перевірка → Паролі застосунків.\n"
-            "Google Places API key: console.cloud.google.com → Places API (New) → Credentials.\n"
-            "Усе зберігається лише локально у файлі .env, який не потрапляє в Git.")
-        ).grid(row=n, column=0, columnspan=2, sticky="ew", padx=8, pady=12)
-        btns = ctk.CTkFrame(frame, fg_color="transparent")
-        btns.grid(row=n + 1, column=0, columnspan=2, sticky="w", padx=8)
-        ctk.CTkButton(btns, text="Зберегти", width=140, command=self.save).pack(side="left")
+        self.entries: dict[str, ctk.CTkEntry] = {}
+        self.secrets: list[str] = []
+        self.badges: dict[str, ctk.CTkLabel] = {}
+
+        for s_i, (title, hint, fields) in enumerate(SETTINGS):
+            c = card(scroll)
+            c.grid(row=s_i, column=0, sticky="ew", pady=(0, 10), padx=(0, 8))
+            c.grid_columnconfigure(1, weight=1)
+            head = ctk.CTkFrame(c, fg_color="transparent")
+            head.grid(row=0, column=0, columnspan=2, sticky="ew", padx=16, pady=(12, 0))
+            ctk.CTkLabel(head, text=title, font=app.font(15, "bold")).pack(side="left")
+            if any(k in REQUIRED for k, *_ in fields):
+                self.badges[title] = ctk.CTkLabel(head, text="", font=app.font(12, "bold"))
+                self.badges[title].pack(side="left", padx=10)
+            ctk.CTkLabel(c, text=hint, text_color=MUTED, anchor="w").grid(
+                row=1, column=0, columnspan=2, sticky="ew", padx=16, pady=(0, 6))
+            for f_i, (key, label, secret, tip) in enumerate(fields):
+                r = 2 + f_i * 2
+                ctk.CTkLabel(c, text=label, anchor="w", width=190).grid(row=r, column=0, sticky="w", padx=16, pady=(4, 0))
+                e = ctk.CTkEntry(c, show="•" if secret else "", fg_color=CARD_2)
+                e.grid(row=r, column=1, sticky="ew", padx=(0, 16), pady=(4, 0))
+                e.insert(0, values.get(key) or os.getenv(key, ""))
+                e.bind("<KeyRelease>", lambda _e: self.mark_dirty())
+                self.entries[key] = e
+                if secret:
+                    self.secrets.append(key)
+                if tip:
+                    ctk.CTkLabel(c, text=tip, anchor="w", text_color=MUTED, font=app.font(11), height=20).grid(
+                        row=r + 1, column=1, sticky="ew", padx=(0, 16), pady=(0, 4))
+            ctk.CTkLabel(c, text="", height=4).grid(row=99, column=0)
+
+        bar = ctk.CTkFrame(body, fg_color="transparent")
+        bar.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        self.save_btn = button(bar, "Зберегти", self.save, width=140, height=38, font=app.font(14, "bold"))
+        self.save_btn.pack(side="left")
+        self.test_btn = button(bar, "Перевірити підключення до пошти", self.test_mail, "secondary", width=260)
+        self.test_btn.pack(side="left", padx=10)
+        self.dirty_lbl = ctk.CTkLabel(bar, text="", text_color=WARN_TEXT)
+        self.dirty_lbl.pack(side="left", padx=6)
         self.show_var = ctk.BooleanVar(value=False)
-        ctk.CTkSwitch(btns, text="Показати ключі", variable=self.show_var,
-                      command=self.toggle).pack(side="left", padx=16)
+        ctk.CTkSwitch(bar, text="Показати ключі", variable=self.show_var, command=self.toggle).pack(side="right")
+
+    def mark_dirty(self) -> None:
+        self.dirty_lbl.configure(text="Є незбережені зміни")
 
     def toggle(self) -> None:
-        for key, _, secret in SETTINGS:
-            if secret:
-                self.entries[key].configure(show="" if self.show_var.get() else "•")
+        for key in self.secrets:
+            self.entries[key].configure(show="" if self.show_var.get() else "•")
+
+    def refresh(self) -> None:
+        for title, _, fields in SETTINGS:
+            if title in self.badges:
+                ok = all(self.entries[k].get().strip() for k, *_ in fields if k in REQUIRED)
+                self.badges[title].configure(text="✓ заповнено" if ok else "потрібно заповнити",
+                                             text_color=OK_TEXT if ok else WARN_TEXT)
+
+    def on_busy(self, busy: bool) -> None:
+        self.test_btn.configure(state="disabled" if busy else "normal")
 
     def save(self) -> None:
         save_env({k: e.get().strip() for k, e in self.entries.items()})
         reload_config()
-        self.app.log("💾 Налаштування збережено")
+        self.dirty_lbl.configure(text="")
+        self.app.notify("Налаштування збережено", "ok")
+        self.app.refresh_all()
 
-    def refresh(self) -> None:
-        pass
+    def test_mail(self) -> None:
+        self.save()
+        if not (O.EMAIL_USER and O.EMAIL_PASS):
+            self.app.notify("Заповни Gmail-адресу і пароль застосунку", "warn")
+            return
+
+        def job():
+            s = O.smtp_connect()
+            s.quit()
+            imap = O.imaplib.IMAP4_SSL(O.IMAP_HOST)
+            imap.login(O.EMAIL_USER, O.EMAIL_PASS)
+            imap.logout()
+            self.app.notify("Пошта працює: надсилання і вхідні доступні", "ok")
+        self.app.run_bg("Перевіряю підключення до пошти", job)
 
 
 # ---------- утиліти ----------
