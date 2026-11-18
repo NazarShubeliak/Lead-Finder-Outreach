@@ -15,6 +15,7 @@ import asyncio
 import csv
 import email.utils
 import imaplib
+import json
 import os
 import random
 import re
@@ -109,6 +110,57 @@ SERVICES = {
     "SEO": ["seo", "просування сайт"],
     "TikTok-рекламу": ["tiktok ads", "реклама в tiktok", "реклама tiktok"],
 }
+
+# ---------- Шаблони з templates.json ----------
+# Тексти вище — стандартні. Свої версії (з розділу «Шаблони» в app.py) лежать у templates.json
+# і завантажуються поверх стандартних. Порожнє поле в файлі = стандартний текст.
+
+TEMPLATES_FILE = Path(os.getenv("TEMPLATES_FILE", "templates.json"))
+TEMPLATE_KEYS = ("SUBJECT", "BODY", "FOLLOWUP", "TG_TEXT")
+DEFAULT_TEMPLATES = {k: globals()[k] for k in TEMPLATE_KEYS}
+TEMPLATE_VARS = {
+    "short_name": "назва компанії (коротка)",
+    "city": "місто",
+    "services_phrase": "що вони роблять, напр. «ведете SMM та SEO для клієнтів»",
+    "sender": "твоє ім'я",
+    "tg": "твій Telegram",
+    "portfolio": "посилання на портфоліо",
+}
+
+
+def load_templates() -> None:
+    data = {}
+    if TEMPLATES_FILE.exists():
+        try:
+            data = json.loads(TEMPLATES_FILE.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as e:
+            print(f"⚠ Не вдалося прочитати {TEMPLATES_FILE}, беру стандартні шаблони: {e}", file=sys.stderr)
+    for k in TEMPLATE_KEYS:
+        v = data.get(k) if isinstance(data, dict) else None
+        globals()[k] = v if isinstance(v, str) and v.strip() else DEFAULT_TEMPLATES[k]
+
+
+def save_templates(values: dict) -> None:
+    """Зберігає лише ті шаблони, що відрізняються від стандартних."""
+    data = {k: values[k] for k in TEMPLATE_KEYS if values.get(k, "").strip() and values[k] != DEFAULT_TEMPLATES[k]}
+    tmp = TEMPLATES_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(TEMPLATES_FILE)
+    load_templates()
+
+
+def check_template(tpl: str) -> str:
+    """Повертає опис помилки в шаблоні або порожній рядок."""
+    try:
+        tpl.format(**{k: "" for k in TEMPLATE_VARS})
+    except KeyError as e:
+        return f"Невідома змінна {{{e.args[0]}}}. Доступні: " + ", ".join(f"{{{k}}}" for k in TEMPLATE_VARS)
+    except (ValueError, IndexError):
+        return "Зайва або незакрита фігурна дужка. Щоб написати саму дужку, подвій її: {{ або }}"
+    return ""
+
+
+load_templates()
 
 # ---------- Утиліти ----------
 

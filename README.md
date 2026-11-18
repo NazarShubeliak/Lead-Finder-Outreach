@@ -31,6 +31,7 @@ Built to find and contact marketing agencies across Ukraine: from a Google searc
 **Interface**
 - An **Overview** page with today's to-do list and the funnel, so it's always clear what to do next.
 - Review emails one by one: approve, edit, postpone or skip; undo with **← Back**; keyboard shortcuts (Ctrl+Enter approves).
+- **Editable templates** for the email, follow-up and Telegram message: variables like `{short_name}` and `{services_phrase}`, a live preview on a real company from the queue, and validation. Saving offers to update emails already in the queue, leaving hand-edited ones alone.
 - A daily sending limit, an "approved" list with a confirmation before sending, and a stop button.
 - Light and dark themes.
 
@@ -47,8 +48,8 @@ Built to find and contact marketing agencies across Ukraine: from a Google searc
 | ![Search](docs/screenshots/search.png) | ![Telegram](docs/screenshots/telegram.png) |
 | **Today's plan and funnel** | **Follow-up in the same thread** |
 | ![Dashboard](docs/screenshots/dashboard.png) | ![Follow-up](docs/screenshots/followup.png) |
-| **Replies** | **Settings** |
-| ![Replies](docs/screenshots/replies.png) | ![Settings](docs/screenshots/settings.png) |
+| **Editable templates with live preview** | **Replies** |
+| ![Templates](docs/screenshots/templates.png) | ![Replies](docs/screenshots/replies.png) |
 
 ## How it works
 
@@ -118,6 +119,7 @@ This tool is for low-volume, personal B2B outreach, not bulk spam.
 app.py               GUI (CustomTkinter)
 leads.py             Google Places search + website crawling + contact extraction
 outreach.py          queue, personalisation, SMTP sending, IMAP reply check, follow-ups
+templates.json       your edited templates (created by the app, not in git; defaults live in outreach.py)
 search_ukraine.sh    batch search across cities (resumable)
 run.sh               one-command daily outreach from the terminal
 docs/README.uk.md    detailed guide in Ukrainian
