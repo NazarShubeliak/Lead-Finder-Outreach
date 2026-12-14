@@ -1,4 +1,4 @@
-"""Файл черги (outreach_queue.csv): читання, атомарний запис, пріоритет компаній."""
+"""Черга листів бази (data/bases/<база>/queue.csv): читання, атомарний запис, пріоритет компаній."""
 
 import csv
 from pathlib import Path
@@ -26,13 +26,37 @@ def read_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def write_queue(rows: list[dict]) -> None:
-    tmp = paths.QUEUE.with_suffix(".tmp")
+def read_queue(base: str) -> list[dict]:
+    return read_csv(paths.queue_file(base))
+
+
+def write_queue(rows: list[dict], base: str) -> None:
+    path = paths.queue_file(base)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
     with tmp.open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
-    tmp.replace(paths.QUEUE)  # атомарно: якщо скрипт впаде, черга не зіпсується
+    tmp.replace(path)  # атомарно: якщо скрипт впаде, черга не зіпсується
+
+
+def all_queues() -> dict[str, list[dict]]:
+    """Черги всіх баз: {база: рядки}."""
+    return {base: read_queue(base) for base in paths.list_bases()}
+
+
+def known_contacts() -> set[str]:
+    """Email-и й назви компаній з черг усіх баз: щоб одна компанія не отримала листа двічі з різних баз."""
+    known = set()
+    for rows in all_queues().values():
+        known |= {r["email"].lower() for r in rows if r.get("email")} | {(r.get("name") or "").lower() for r in rows}
+    return known - {""}
+
+
+def sent_today(day: str) -> int:
+    """Скільки нових листів надіслано за день з усіх баз (денний ліміт спільний: скринька одна)."""
+    return sum(1 for rows in all_queues().values() for r in rows if (r.get("sent_at") or "").startswith(day))
 
 
 def priority(row: dict) -> int:

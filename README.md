@@ -20,6 +20,11 @@ Built to find and contact marketing agencies in Ukraine, Europe and the US: from
   - Keeps the company's own social accounts and drops links to their clients or employees.
 - Detects marketplace or social-only "websites" (Prom, Instagram, Linktree…), strips UTM tags, and deduplicates by domain across runs.
 
+**Bases**
+- Keep separate **bases** (e.g. `ukraine`, `london`, `leads_from_poland`): each has its own company list and email queue in `data/bases/<name>/`.
+- Pick a base in the sidebar and review and send its emails on their own. A search can go into an existing base or create a new one.
+- Shared across bases: the daily sending limit (one mailbox), duplicate checks (a company is never emailed twice from different bases), reply tracking.
+
 **Outreach**
 - Generates a **personalised email for every company**: a cleaned-up brand name, city, and the services found on its site (PPC, paid social, SMM, SEO).
 - **Language by country:** Ukrainian companies get the Ukrainian template, everyone else the English one (with your name in Latin letters and an English portfolio link, if set). The `lang` column in the queue can be changed by hand.
@@ -56,7 +61,7 @@ Built to find and contact marketing agencies in Ukraine, Europe and the US: from
 ## How it works
 
 ```
-Google Places API ──► leads ──────► leads.csv ──► outreach prepare ──────► outreach_queue.csv
+Google Places API ──► leads ──────► leads.csv ──► outreach prepare ──────► queue.csv   (per base)
   (companies)        (crawl sites,   (lead base)   (personalise,           (statuses, edits,
                       extract contacts)             score, render)          message ids)
                                                                                  │
@@ -100,12 +105,13 @@ Workflow: **Search → Letters → review → send**. The **Overview** page list
 ## CLI
 
 ```bash
-python -m lead_finder.leads -q "marketing agency Lviv" --max 60   # search + enrich
-python -m lead_finder.leads -q "marketing agency Kraków, Poland"  # any country
-python -m lead_finder.leads --urls data/sites.txt                  # or crawl your own list of sites
-scripts/search_ukraine.sh                                          # 25 cities × 5 queries, resumable
-python -m lead_finder.outreach prepare                             # build the personalised queue
-scripts/run.sh 10 5                                                # check replies, follow-ups, review & send 10 emails, 5 Telegram contacts
+python -m lead_finder.leads --base ukraine -q "marketing agency Lviv" --max 60      # search + enrich
+python -m lead_finder.leads --base leads_from_poland -q "marketing agency Kraków"  # new base, any country
+python -m lead_finder.leads --base ukraine --urls data/sites.txt                   # or crawl your own list of sites
+BASE=ukraine scripts/search_ukraine.sh                                             # 25 cities × 5 queries, resumable
+python -m lead_finder.outreach bases                                               # list bases
+python -m lead_finder.outreach prepare --base leads_from_poland                    # build the personalised queue
+scripts/run.sh 10 5 leads_from_poland      # check replies, follow-ups, review & send 10 emails, 5 Telegram contacts
 ```
 
 ## Responsible use
@@ -141,7 +147,10 @@ lead_finder/
     state.py              queue helpers and stats for the UI
     widgets.py, theme.py, utils.py
     pages/                one file per sidebar section
-data/                   your data, not in git: leads.csv, outreach_queue.csv, templates.json, sites.txt
+data/                   your data, not in git
+  bases/<name>/           one folder per base: leads.csv (companies), queue.csv (emails)
+  templates.json          your edited templates (shared by all bases)
+  sites.txt               your own list of sites
 scripts/
   search_ukraine.sh     batch search across cities (resumable)
   run.sh                one-command daily outreach from the terminal

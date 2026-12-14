@@ -1,4 +1,4 @@
-"""CSV з базою компаній (leads.csv): дописування і перевірка дублікатів."""
+"""CSV з компаніями бази (data/bases/<база>/leads.csv): дописування і перевірка дублікатів."""
 
 import csv
 from pathlib import Path
@@ -49,6 +49,7 @@ def upgrade_header(path: Path) -> list[str]:
 
 
 def write_rows(path: Path, leads: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     new_file = not path.exists()
     fieldnames = upgrade_header(path)
     with path.open("a", encoding="utf-8-sig", newline="") as f:

@@ -5,7 +5,8 @@
        python -m lead_finder.leads -q "маркетингова агенція Львів" -q "marketing agency Kraków, Poland"
   2) Свій список сайтів (наприклад, з рейтингу агенцій):  python -m lead_finder.leads --urls data/sites.txt
 
-Можна поєднувати. Результат дописується в data/leads.csv, дублікати за доменом пропускаються.
+Можна поєднувати. Результат дописується в базу (--base, тека data/bases/<назва>).
+Компанії, які вже є в будь-якій базі, пропускаються (за доменом або назвою).
 """
 
 import argparse
@@ -26,7 +27,9 @@ async def main() -> None:
                     help='Пошук у Google Places, напр. "маркетингова агенція Львів" (можна кілька)')
     ap.add_argument("--max", type=int, default=60, help="Максимум компаній на один запит (до 60)")
     ap.add_argument("--urls", help="Файл зі списком сайтів, по одному на рядок")
-    ap.add_argument("-o", "--out", default=str(paths.LEADS), help="Файл результату")
+    ap.add_argument("--base", help="Назва бази, напр. leads_from_poland. Нова створюється сама. "
+                                   "Можна не вказувати, якщо база одна")
+    ap.add_argument("-o", "--out", help="Інший файл результату замість бази")
     ap.add_argument("--lang", default="", help="Мова результатів Google (uk, en, pl…); "
                                                "за замовчуванням uk для запитів кирилицею, інакше en")
     args = ap.parse_args()
@@ -34,8 +37,9 @@ async def main() -> None:
     if not args.query and not args.urls:
         ap.error("вкажи --query або --urls")
 
-    out = Path(args.out)
-    seen = existing_domains(out)
+    out = Path(args.out) if args.out else paths.leads_file(paths.resolve_base(args.base))
+    files = {out} | {paths.leads_file(b) for b in paths.list_bases()}  # дублікати шукаємо в усіх базах
+    seen = set().union(*(existing_domains(f) for f in files))
     leads: list[dict] = []
 
     async with client() as http:
@@ -53,7 +57,7 @@ async def main() -> None:
 
         # Дедуплікація: за доменом (і проти вже збережених у CSV)
         unique, no_site = {}, []
-        names_seen = existing_names(out)
+        names_seen = set().union(*(existing_names(f) for f in files))
         for lead in leads:
             url = norm_url(lead.get("website", ""))
             d = domain_of(url)

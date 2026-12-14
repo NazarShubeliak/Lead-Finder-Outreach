@@ -73,12 +73,11 @@ def render_row(row: dict) -> None:
     row["tg_text"] = templates.render_key("TG_TEXT", row)
 
 
-async def prepare_queue() -> None:
-    """Додає в чергу компанії з бази, яким ще не писали і в яких є email або Telegram."""
-    leads = store.read_csv(paths.LEADS)
-    queue = store.read_csv(paths.QUEUE)
-    known = {r["email"].lower() for r in queue if r.get("email")} | \
-            {r["name"].lower() for r in queue}
+async def prepare_queue(base: str) -> None:
+    """Додає в чергу бази компанії з неї, яким ще не писали (з жодної бази) і в яких є email або Telegram."""
+    leads = store.read_csv(paths.leads_file(base))
+    queue = store.read_queue(base)
+    known = store.known_contacts()
 
     new = []
     for l in leads:
@@ -88,7 +87,7 @@ async def prepare_queue() -> None:
         tg = tgs[0] if tgs else ""
         if l.get("status") != "ok" or not (em or tg):
             continue
-        if em.lower() in known or l["name"].lower() in known:
+        if (em and em.lower() in known) or l["name"].lower() in known:
             continue
         known |= {em.lower(), l["name"].lower()}
         country = country_of(l)
@@ -115,19 +114,19 @@ async def prepare_queue() -> None:
         render_row(row)
         queue.append(row)
 
-    store.write_queue(queue)
-    print(f"✅ Черга: {paths.QUEUE} ({len(queue)} всього).")
+    store.write_queue(queue, base)
+    print(f"✅ Черга бази «{base}»: {paths.queue_file(base)} ({len(queue)} всього).")
     print("   Відкрий її, перевір short_name і текст. Щоб пропустити компанію, у колонці send напиши no.")
-    print("   Якщо виправив short_name чи services, запусти:  python -m lead_finder.outreach rerender")
+    print(f"   Якщо виправив short_name чи services, запусти:  python -m lead_finder.outreach rerender --base {base}")
 
 
-def rerender() -> int:
-    """Перегенеровує subject/body/tg_text листів, які ще не надіслано. Повертає їх кількість."""
-    queue = store.read_csv(paths.QUEUE)
+def rerender(base: str) -> int:
+    """Перегенеровує subject/body/tg_text листів бази, які ще не надіслано. Повертає їх кількість."""
+    queue = store.read_queue(base)
     n = 0
     for row in queue:
         if row["status"] == "pending":
             render_row(row)
             n += 1
-    store.write_queue(queue)
+    store.write_queue(queue, base)
     return n

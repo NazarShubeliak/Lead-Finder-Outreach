@@ -27,8 +27,8 @@ class Page:
         head.grid(row=0, column=0, sticky="ew", pady=(0, 14))
         head.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(head, text=self.title, font=app.font(24, "bold"), anchor="w").grid(row=0, column=0, sticky="w")
-        ctk.CTkLabel(head, text=self.subtitle, text_color=MUTED, anchor="w", justify="left").grid(
-            row=1, column=0, sticky="w")
+        self.subtitle_lbl = ctk.CTkLabel(head, text=self.subtitle, text_color=MUTED, anchor="w", justify="left")
+        self.subtitle_lbl.grid(row=1, column=0, sticky="w")
         self.actions = ctk.CTkFrame(head, fg_color="transparent", height=1)
         self.actions.grid(row=0, column=1, rowspan=2, sticky="e")
         self.body = ctk.CTkFrame(self.frame, fg_color="transparent")

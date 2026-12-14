@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-from collections import Counter
+from tkinter import messagebox
 
 import customtkinter as ctk
 
@@ -46,6 +46,11 @@ class App(ctk.CTk):
         self._fonts: dict = {}
         self._status_reset = None
         self.current = ""
+        bases = paths.list_bases()
+        saved = os.getenv("CURRENT_BASE", "")
+        if saved not in bases:
+            saved = paths.DEFAULT_BASE if paths.DEFAULT_BASE in bases or not bases else bases[0]
+        self.base = saved  # з якою базою працюємо (меню ліворуч)
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -96,15 +101,24 @@ class App(ctk.CTk):
         sb.grid(row=0, column=0, rowspan=3, sticky="nsew")
         sb.grid_propagate(False)
         sb.grid_columnconfigure(0, weight=1)
-        sb.grid_rowconfigure(len(NAV) + 2, weight=1)
+        sb.grid_rowconfigure(len(NAV) + 3, weight=1)
         ctk.CTkLabel(sb, text="Lead Finder", font=self.font(20, "bold"), anchor="w").grid(
             row=0, column=0, sticky="ew", padx=20, pady=(22, 0))
         ctk.CTkLabel(sb, text="пошук клієнтів і розсилка", text_color=MUTED, anchor="w").grid(
-            row=1, column=0, sticky="ew", padx=20, pady=(0, 18))
+            row=1, column=0, sticky="ew", padx=20, pady=(0, 12))
+
+        base_box = ctk.CTkFrame(sb, fg_color="transparent")
+        base_box.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 12))
+        ctk.CTkLabel(base_box, text="База", text_color=MUTED, anchor="w", font=self.font(12)).pack(fill="x")
+        self.base_menu = ctk.CTkOptionMenu(base_box, values=[self.base], command=self.set_base, height=32,
+                                           dynamic_resizing=False)
+        self.base_menu.set(self.base)
+        self.base_menu.pack(fill="x")
+        self.refresh_bases()
 
         self.nav_buttons, self.nav_badges = {}, {}
         for i, (key, icon, label) in enumerate(NAV):
-            row = i + 2 if key != "settings" else len(NAV) + 3
+            row = i + 3 if key != "settings" else len(NAV) + 4
             b = ctk.CTkButton(sb, text=f"  {icon}   {label}", anchor="w", height=40, corner_radius=8,
                               fg_color="transparent", hover_color=NAV_HOVER, text_color=TEXT,
                               font=self.font(14), command=lambda k=key: self.show_page(k))
@@ -116,7 +130,7 @@ class App(ctk.CTk):
 
         theme = ctk.CTkSegmentedButton(sb, values=["Темна", "Світла"], command=self.set_theme)
         theme.set("Світла" if ctk.get_appearance_mode() == "Light" else "Темна")
-        theme.grid(row=len(NAV) + 4, column=0, sticky="ew", padx=16, pady=(8, 18))
+        theme.grid(row=len(NAV) + 5, column=0, sticky="ew", padx=16, pady=(8, 18))
 
     def _build_log(self) -> None:
         self.log_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -174,6 +188,39 @@ class App(ctk.CTk):
         ctk.set_appearance_mode(mode)
         save_env({"UI_THEME": mode})
 
+    # --- бази ---
+
+    def refresh_bases(self) -> None:
+        """Оновлює список баз у меню (після пошуку в нову базу)."""
+        bases = paths.list_bases()
+        if self.base not in bases:
+            bases.append(self.base)  # нова база, в яку ще нічого не знайдено
+        self.base_menu.configure(values=sorted(bases, key=str.lower))
+        self.base_menu.set(self.base)
+
+    def set_base(self, base: str) -> bool:
+        """Перемикає поточну базу. Повертає False, якщо перемкнути зараз не можна."""
+        if base == self.base:
+            return True
+        letters = self.pages.get("letters")
+        if letters and letters.sending:
+            self.notify("Зачекай, поки завершиться надсилання", "warn")
+            self.base_menu.set(self.base)
+            return False
+        if letters and letters.approved and not messagebox.askyesno(
+                APP_TITLE, f"Схвалені листи бази «{self.base}» ({len(letters.approved)}) ще не надіслано.\n"
+                           "Перейти до іншої бази? Схвалення скасується."):
+            self.base_menu.set(self.base)
+            return False
+        self.base = base
+        save_env({"CURRENT_BASE": base})
+        if letters:
+            letters.history, letters.approved = [], []
+        self.refresh_bases()
+        self.refresh_all()
+        self.notify(f"Поточна база: {base}")
+        return True
+
     # --- навігація ---
 
     def show_page(self, key: str) -> None:
@@ -196,10 +243,9 @@ class App(ctk.CTk):
 
     def update_badges(self) -> None:
         s = self.stats
-        st = s.get("status", Counter())
         letters = (s.get("followup", 0) + min(s.get("new", 0), self.pages["letters"].remaining_today())
                    if "letters" in self.pages else 0)
-        values = {"letters": letters, "telegram": s.get("tg_todo", 0), "replies": st.get("replied", 0),
+        values = {"letters": letters, "telegram": s.get("tg_todo", 0), "replies": s.get("replied_all", 0),
                   "settings": "!" if missing_settings() else ""}
         for key, badge in self.nav_badges.items():
             v = values.get(key, "")
@@ -312,7 +358,7 @@ class App(ctk.CTk):
 
     def refresh_all(self) -> None:
         tg = self.pages["telegram"].per_day() if "telegram" in self.pages else 5
-        self.stats = collect_stats(tg)
+        self.stats = collect_stats(self.base, tg)
         for page in self.pages.values():
             if not self.busy:
                 page.on_busy(False)

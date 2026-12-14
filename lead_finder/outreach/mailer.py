@@ -10,7 +10,6 @@ from collections import Counter
 from datetime import datetime
 from email.message import EmailMessage
 
-from lead_finder import paths
 from lead_finder.outreach import config, store
 
 
@@ -89,12 +88,11 @@ def send_batch(rows: list[dict], make, live: bool, limit: int, on_sent, reviewer
 
 
 def check_replies() -> list[str]:
-    """Шукає у вхідних відповіді від компаній, яким писали. Повертає список нових «назва <email>»."""
+    """Шукає у вхідних відповіді від компаній, яким писали (з усіх баз). Повертає нові «назва <email>»."""
     if not (config.EMAIL_USER and config.EMAIL_PASS):
         sys.exit(NO_CREDENTIALS)
-    queue = store.read_csv(paths.QUEUE)
-    waiting = [r for r in queue if r["status"] in ("sent", "followed_up")]
-    if not waiting:
+    queues = store.all_queues()
+    if not any(r["status"] in ("sent", "followed_up") for rows in queues.values() for r in rows):
         print("Нема листів, що чекають відповіді.")
         return []
 
@@ -102,19 +100,27 @@ def check_replies() -> list[str]:
     imap.login(config.EMAIL_USER, config.EMAIL_PASS)
     imap.select("INBOX", readonly=True)
     names = []
-    for r in waiting:
-        domain = r["email"].split("@")[-1].lower()
-        # загальні поштові сервіси: шукаємо точну адресу, для доменів компаній - будь-кого з домену
-        who = r["email"] if domain in store.FREE_MAIL else "@" + domain
-        since = datetime.fromisoformat(r["sent_at"]).strftime("%d-%b-%Y")
-        typ, data = imap.search(None, "FROM", f'"{who}"', "SINCE", since)
-        if typ == "OK" and data and data[0].split():
-            r.update(status="replied", replied_at=datetime.now().isoformat(timespec="minutes"))
-            names.append(f"{r['short_name']} <{r['email']}>")
-            print(f"💬 Відповідь від {r['short_name']} <{r['email']}>")
-    imap.logout()
-    store.write_queue(queue)
+    try:
+        for base, queue in queues.items():
+            found = 0
+            for r in queue:
+                if r["status"] not in ("sent", "followed_up"):
+                    continue
+                domain = r["email"].split("@")[-1].lower()
+                # загальні поштові сервіси: шукаємо точну адресу, для доменів компаній - будь-кого з домену
+                who = r["email"] if domain in store.FREE_MAIL else "@" + domain
+                since = datetime.fromisoformat(r["sent_at"]).strftime("%d-%b-%Y")
+                typ, data = imap.search(None, "FROM", f'"{who}"', "SINCE", since)
+                if typ == "OK" and data and data[0].split():
+                    r.update(status="replied", replied_at=datetime.now().isoformat(timespec="minutes"))
+                    names.append(f"{r['short_name']} <{r['email']}>")
+                    print(f"💬 Відповідь від {r['short_name']} <{r['email']}> (база «{base}»)")
+                    found += 1
+            if found:
+                store.write_queue(queue, base)
+    finally:
+        imap.logout()
 
-    st = Counter(r["status"] for r in queue)
+    st = Counter(r["status"] for rows in queues.values() for r in rows)
     print(f"✅ Нових відповідей: {len(names)}. Статуси: " + ", ".join(f"{k}: {v}" for k, v in st.most_common()))
     return names

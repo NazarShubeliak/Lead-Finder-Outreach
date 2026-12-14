@@ -44,10 +44,12 @@ class HomePage(Page):
             self.setup.grid_remove()
 
         st = s["status"]
+        self.subtitle_lbl.configure(text=f"Що зробити сьогодні в базі «{app.base}». Виконуй кроки згори вниз. "
+                                         "Базу можна змінити в меню ліворуч.")
         letters: LettersPage = app.pages["letters"]
         remaining = letters.remaining_today()
         tasks = []  # (зроблено?, заголовок, пояснення, кнопка, дія)
-        waiting = st.get("sent", 0) + st.get("followed_up", 0)
+        waiting = s["waiting_all"]  # відповіді перевіряються одразу для всіх баз
         if waiting:
             tasks.append((False, "Перевірити відповіді",
                           f"{plural(waiting, 'компанія чекає', 'компанії чекають', 'компаній чекають')} на відповідь. "

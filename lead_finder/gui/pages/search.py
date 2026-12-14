@@ -32,6 +32,16 @@ class SearchPage(Page):
         body.grid_columnconfigure((0, 1), weight=1, uniform="col")
         body.grid_rowconfigure(1, weight=1)
 
+        target = ctk.CTkFrame(body, fg_color="transparent")
+        target.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        ctk.CTkLabel(target, text="Зберегти в базу:", font=app.font(14, "bold")).pack(side="left")
+        self.target = ctk.CTkComboBox(target, values=paths.list_bases() or [app.base], width=260)
+        self.target.set(app.base)
+        self.target.pack(side="left", padx=10)
+        ctk.CTkLabel(target, text="Вибери наявну або впиши нову назву, напр. leads_from_poland. "
+                                  "Листи кожної бази надсилаються окремо.",
+                     text_color=MUTED).pack(side="left")
+
         def column(col: int, title: str, hint: str, default: list[str], preset: tuple[str, list[str]] | None = None):
             c = card(body)
             c.grid(row=1, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
@@ -89,12 +99,13 @@ class SearchPage(Page):
                         variable=self.auto_prepare).grid(row=1, column=0, columnspan=3, sticky="w",
                                                          padx=16, pady=(4, 14))
 
-        ctk.CTkLabel(body, text="База компаній", font=app.font(16, "bold"), anchor="w").grid(
-            row=3, column=0, sticky="w", pady=(18, 6))
-        button(body, "Відкрити таблицю", lambda: open_file(paths.LEADS), "ghost", width=140).grid(
+        self.base_title = ctk.CTkLabel(body, text="", font=app.font(16, "bold"), anchor="w")
+        self.base_title.grid(row=3, column=0, sticky="w", pady=(18, 6))
+        button(body, "Відкрити таблицю", lambda: open_file(paths.leads_file(self.app.base)), "ghost",
+               width=140).grid(
             row=3, column=1, sticky="e", pady=(18, 6))
-        self.base = ctk.CTkFrame(body, fg_color="transparent")
-        self.base.grid(row=4, column=0, columnspan=2, sticky="ew")
+        self.base_tiles = ctk.CTkFrame(body, fg_color="transparent")
+        self.base_tiles.grid(row=4, column=0, columnspan=2, sticky="ew")
         self.update_estimate()
 
     def _lines(self, box) -> list[str]:
@@ -113,7 +124,10 @@ class SearchPage(Page):
 
     def refresh(self) -> None:
         s = self.app.stats
-        tiles(self.base, [
+        self.base_title.configure(text=f"База «{self.app.base}»")
+        if not self.app.busy:
+            self.target.configure(values=paths.list_bases() or [self.app.base])
+        tiles(self.base_tiles, [
             ("Усього", s["leads"], "компаній у базі"),
             ("З email", s["leads_email"], "можна надіслати лист"),
             ("З Telegram", s["leads_tg"], "можна написати вручну"),
@@ -124,6 +138,16 @@ class SearchPage(Page):
     def on_busy(self, busy: bool) -> None:
         self.search_btn.configure(state="disabled" if busy else "normal")
 
+    def finished(self, base: str) -> None:
+        self.stop_btn.grid_remove()
+        self.app.refresh_bases()
+        if base != self.app.base:
+            if self.app.pages["letters"].approved:
+                self.app.notify(f"Компанії збережено в базу «{base}». Перемкнись на неї в меню ліворуч, "
+                                "коли надішлеш схвалені листи")
+            else:
+                self.app.set_base(base)
+
     def start(self) -> None:
         if not os.getenv("GOOGLE_PLACES_KEY"):
             self.app.notify("Спершу додай Google Places API key у «Налаштуваннях»", "warn")
@@ -133,6 +157,11 @@ class SearchPage(Page):
         if not queries or not cities:
             self.app.notify("Додай хоча б один запит і одне місто чи країну", "warn")
             return
+        base = paths.clean_base_name(self.target.get())
+        if not base:
+            self.app.notify("Впиши назву бази, напр. leads_from_poland", "warn")
+            return
+        self.target.set(base)
         auto = self.auto_prepare.get()
         self.stop_flag.clear()
 
@@ -144,7 +173,7 @@ class SearchPage(Page):
                     break
                 self.app.post("status", f"Пошук: {city} ({i}/{total})")
                 self.app.post("progress", (i - 1) / total)
-                args = ["-m", "lead_finder.leads", "-o", str(paths.LEADS), "--max", mx]
+                args = ["-m", "lead_finder.leads", "--base", base, "--max", mx]
                 for q in queries:
                     args += ["-q", f"{q} {city}"]
                 self.app.run_script(args)
@@ -153,9 +182,9 @@ class SearchPage(Page):
                 self.app.notify("Пошук завершено", "ok")
             if auto and not self.stop_flag.is_set():
                 self.app.post("status", "Складаю листи для нових компаній…")
-                self.app.run_script(["-m", "lead_finder.outreach", "prepare"])
-                self.app.notify("Пошук завершено, листи складено. Далі: розділ «Листи»", "ok")
-            self.app.post("call", lambda: self.stop_btn.grid_remove())
+                self.app.run_script(["-m", "lead_finder.outreach", "prepare", "--base", base])
+                self.app.notify(f"Пошук завершено, листи бази «{base}» складено. Далі: розділ «Листи»", "ok")
+            self.app.post("call", lambda: self.finished(base))
 
         if self.app.run_bg("Пошук компаній", job):
             self.stop_btn.grid(row=0, column=3, pady=(14, 4))

@@ -5,13 +5,13 @@
 #   DRY_RUN=1 scripts/search_ukraine.sh  — тільки показати, що буде зроблено, і скільки це запитів
 #
 # Якщо скрипт перервався, просто запусти його знову: міста, які вже оброблено, він пропустить
-# (вони записані в data/.done_cities). Щоб почати з нуля, видали цей файл.
+# (вони записані в data/.done_cities_<база>). Щоб почати з нуля, видали цей файл.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."   # корінь проєкту
 
-OUT="${OUT:-data/leads.csv}"
-DONE_FILE="data/.done_cities"
+BASE="${BASE:-ukraine}"     # у яку базу зберігати (data/bases/<BASE>)
+DONE_FILE="data/.done_cities_$BASE"   # оброблені міста цієї бази
 mkdir -p data/logs
 LOG_FILE="data/logs/search_$(date +%Y%m%d_%H%M).log"
 PYTHON="${PYTHON:-python}"
@@ -78,7 +78,7 @@ run_city() {
     return
   fi
 
-  if "$PYTHON" -m lead_finder.leads "${args[@]}" --max "$max" -o "$OUT" 2>&1 | tee -a "$LOG_FILE"; then
+  if "$PYTHON" -m lead_finder.leads "${args[@]}" --max "$max" --base "$BASE" 2>&1 | tee -a "$LOG_FILE"; then
     echo "$city" >> "$DONE_FILE"
   else
     echo "⚠  $city — помилка, місто буде повторено при наступному запуску" | tee -a "$LOG_FILE"
@@ -91,6 +91,7 @@ for city in "${CITIES[@]}";     do run_city "$city" "$SMALL_MAX"; done
 
 # ---------- підсумок ----------
 
+OUT="data/bases/$BASE/leads.csv"
 if [[ -z "${DRY_RUN:-}" && -f "$OUT" ]]; then
   echo
   "$PYTHON" - "$OUT" <<'PY'

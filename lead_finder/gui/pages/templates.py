@@ -7,7 +7,7 @@ import customtkinter as ctk
 
 from lead_finder import paths
 from lead_finder.gui import APP_TITLE
-from lead_finder.gui.state import QUEUE_LOCK, read_queue
+from lead_finder.gui.state import QUEUE_LOCK, read_all_queues
 from lead_finder.gui.theme import ACCENT_TEXT, CARD_2, ERR_TEXT, MUTED, SECONDARY, SECONDARY_HOVER, WARN_TEXT
 from lead_finder.gui.utils import plural
 from lead_finder.gui.widgets import Page, button, card
@@ -239,7 +239,7 @@ class TemplatesPage(Page):
     # --- попередній перегляд ---
 
     def refresh(self) -> None:
-        rows = [r for r in read_queue() if r.get("status") == "pending" and r.get("email")
+        rows = [r for r in read_all_queues() if r.get("status") == "pending" and r.get("email")
                 and templates.lang_of(r) == self.lang]
         self.samples = store.by_priority(rows)[:30] or [SAMPLE_ROWS[self.lang]]
         self.sample_idx %= len(self.samples)
@@ -325,9 +325,9 @@ class TemplatesPage(Page):
         if not changed:
             return 0
         with QUEUE_LOCK:
-            rows = store.read_csv(paths.QUEUE)
+            queues = store.all_queues()  # шаблони спільні, тож оновлюємо черги всіх баз
             plan, edited = [], 0
-            for r in rows:
+            for r in (r for rows in queues.values() for r in rows):
                 if r.get("status") != "pending":
                     continue
                 upd, kept = {}, False
@@ -360,9 +360,14 @@ class TemplatesPage(Page):
                 return 0
             for r, upd in plan:
                 r.update(upd)
-            try:
-                store.write_queue(rows)
-            except PermissionError:
-                self.app.notify(f"Не вдалося оновити {paths.QUEUE}: файл відкритий в іншій програмі (Excel?)", "error")
-                return 0
+            touched = {id(r) for r, _ in plan}
+            for base, rows in queues.items():
+                if not any(id(r) in touched for r in rows):
+                    continue
+                try:
+                    store.write_queue(rows, base)
+                except PermissionError:
+                    self.app.notify(f"Не вдалося оновити {paths.queue_file(base)}: файл відкритий в іншій "
+                                    "програмі (Excel?)", "error")
+                    return 0
         return len(plan)

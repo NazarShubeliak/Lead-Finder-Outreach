@@ -54,7 +54,7 @@ class TelegramPage(Page):
     def refresh(self) -> None:
         for w in self.list.winfo_children():
             w.destroy()
-        self.rows = read_queue()
+        self.rows = read_queue(self.app.base)
         done = len(tg_done_today(self.rows))
         n = self.per_day()
         todo = tg_pool(self.rows)[:max(0, n - done)]

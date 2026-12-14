@@ -23,6 +23,10 @@ class LettersPage(Page):
     title = "Листи"
     subtitle = "Перевір кожен лист, за потреби виправ і схвали. Схвалені листи надсилаються з паузами."
 
+    def describe(self) -> str:
+        return (f"База «{self.app.base}» (перемикається в меню ліворуч). Перевір кожен лист, за потреби виправ "
+                "і схвали.\nСхвалені листи надсилаються з паузами. Денний ліміт спільний для всіх баз.")
+
     def build(self, body) -> None:
         app = self.app
         self.queue_rows: list[dict] = []
@@ -154,6 +158,7 @@ class LettersPage(Page):
 
     def refresh(self) -> None:
         s = self.app.stats
+        self.subtitle_lbl.configure(text=self.describe())
         self.mode.configure(values=[f"Нові листи · {s['new']}" if s["new"] else "Нові листи",
                                     f"Нагадування · {s['followup']}" if s["followup"] else "Нагадування"])
         self.mode.set(next(v for v in self.mode.cget("values") if v.startswith(self.mode_value)))
@@ -187,7 +192,7 @@ class LettersPage(Page):
         self.refresh()
 
     def load(self) -> None:
-        self.queue_rows = read_queue()
+        self.queue_rows = read_queue(self.app.base)
         self.candidates = (followup_candidates(self.queue_rows) if self.is_followup()
                            else new_letter_candidates(self.queue_rows))
         self.idx, self.approved, self.history = 0, [], []
@@ -240,7 +245,9 @@ class LettersPage(Page):
                                 "без листа. Програма складе персональні листи за кілька хвилин.",
                                 "Скласти листи", self.prepare)
             elif not self.candidates:
-                self.show_empty("Черга листів порожня", "Усім компаніям з бази вже написали. Знайди нові.",
+                self.show_empty("Черга листів порожня",
+                                f"Усім компаніям з бази «{self.app.base}» вже написали. Знайди нові "
+                                "або перемкнись на іншу базу в меню ліворуч.",
                                 "До пошуку", lambda: self.app.show_page("search"))
             elif cap == 0 and not self.approved:
                 self.show_empty("Денний ліміт виконано",
@@ -412,9 +419,11 @@ class LettersPage(Page):
             webbrowser.open(r["website"])
 
     def prepare(self) -> None:
+        base = self.app.base
+
         def job():
-            self.app.run_script(["-m", "lead_finder.outreach", "prepare"])
-            self.app.notify("Листи складено", "ok")
+            self.app.run_script(["-m", "lead_finder.outreach", "prepare", "--base", base])
+            self.app.notify(f"Листи бази «{base}» складено", "ok")
         self.app.run_bg("Складаю листи (визначаю послуги на сайтах, кілька хвилин)", job)
 
     # --- надсилання ---
@@ -432,7 +441,8 @@ class LettersPage(Page):
         n = len(self.approved)
         what = (plural(n, "нагадування", "нагадування", "нагадувань") if self.is_followup()
                 else plural(n, "лист", "листи", "листів"))
-        if not messagebox.askyesno(APP_TITLE, f"Надіслати {what} з {config.EMAIL_USER}?\n\n"
+        if not messagebox.askyesno(APP_TITLE, f"Надіслати {what} з бази «{self.app.base}» "
+                                              f"з {config.EMAIL_USER}?\n\n"
                                               f"Між листами буде пауза {config.DELAY_MIN}–{config.DELAY_MAX} с. "
                                               "Надсилання можна зупинити."):
             return

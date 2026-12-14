@@ -1,6 +1,6 @@
 # Lead Finder
 
-Знаходить компанії та збирає з їхніх сайтів email, телефони, Telegram, Instagram, Facebook і LinkedIn у `data/leads.csv` (відкривається в Google Sheets / Excel).
+Знаходить компанії та збирає з їхніх сайтів email, телефони, Telegram, Instagram, Facebook і LinkedIn у CSV (відкривається в Google Sheets / Excel).
 
 ## Встановлення
 
@@ -11,14 +11,23 @@ cp .env.example .env
 python -m lead_finder                             # графічний інтерфейс
 ```
 
-Усі робочі файли (база, черга, свої шаблони) лежать у теці `data/` і не потрапляють у Git.
+Усі робочі файли лежать у теці `data/` і не потрапляють у Git.
+
+## Бази
+
+Компанії й листи зберігаються **базами**: кожна база — тека `data/bases/<назва>/` з `leads.csv` (знайдені компанії) і `queue.csv` (листи до них). Наприклад, `ukraine`, `london`, `leads_from_poland`.
+
+- **Пошук:** у полі «Зберегти в базу» вибери наявну або впиши нову назву. Нова база створиться сама.
+- **Листи:** вибери базу в меню ліворуч. «Огляд», «Листи» і «Telegram» показують лише її: переглядаєш листи, схвалюєш, надсилаєш.
+- **Спільне для всіх баз:** денний ліміт листів (скринька одна), перевірка дублікатів (компанія не отримає лист двічі з різних баз), перевірка відповідей і шаблони.
+- З термінала базу вказує `--base назва`; якщо база одна, можна не вказувати. Список баз: `python -m lead_finder.outreach bases`.
 
 ## Режим 1: свій список сайтів (безкоштовно)
 
 Збери сайти, наприклад, із рейтингів digital-агенцій, і встав у `data/sites.txt` по одному на рядок:
 
 ```bash
-python -m lead_finder.leads --urls data/sites.txt
+python -m lead_finder.leads --base ukraine --urls data/sites.txt
 ```
 
 ## Режим 2: пошук через Google Places API
@@ -27,7 +36,7 @@ python -m lead_finder.leads --urls data/sites.txt
 2. Перед запуском перевір ціни та безкоштовний ліміт на сторінці Google Maps Platform Pricing. Поля сайт/телефон/рейтинг тарифікуються за вищим тарифом. Постав ліміт (quota) у консолі, щоб не отримати несподіваний рахунок.
 
 ```bash
-python -m lead_finder.leads -q "маркетингова агенція Львів" -q "digital агенція Київ" --max 60
+python -m lead_finder.leads --base ukraine -q "маркетингова агенція Львів" -q "digital агенція Київ" --max 60
 ```
 
 ## Інші країни
@@ -35,7 +44,7 @@ python -m lead_finder.leads -q "маркетингова агенція Льві
 Шукати можна в будь-якій країні: місто чи країну просто пиши в запиті (у програмі — у полі «Де шукати», кожне з нового рядка). Запити краще писати англійською, для цього в програмі є кнопка «Англійські».
 
 ```bash
-python -m lead_finder.leads -q "marketing agency Kraków, Poland" -q "digital agency London"
+python -m lead_finder.leads --base leads_from_poland -q "marketing agency Kraków, Poland"
 ```
 
 - Для запитів кирилицею Google повертає назви й адреси українською, для решти англійською (`--lang pl` тощо, щоб змінити).
@@ -48,7 +57,7 @@ python -m lead_finder.leads -q "marketing agency Kraków, Poland" -q "digital ag
 ```bash
 chmod +x scripts/*.sh
 DRY_RUN=1 scripts/search_ukraine.sh   # подивитись план і кількість запитів
-scripts/search_ukraine.sh             # запуск
+scripts/search_ukraine.sh             # запуск (у базу ukraine; інша: BASE=назва scripts/search_ukraine.sh)
 ```
 
 25 міст × 5 типів агенцій, максимум 175 запитів до API. Якщо скрипт перерветься, запусти його ще раз: оброблені міста він пропустить. Міста та запити налаштовуються масивами на початку скрипта.
@@ -67,7 +76,7 @@ scripts/search_ukraine.sh             # запуск
 ## Листи агенціям (python -m lead_finder.outreach)
 
 ```bash
-python -m lead_finder.outreach prepare               # складає персональні листи -> data/outreach_queue.csv
+python -m lead_finder.outreach prepare --base ukraine   # складає персональні листи -> data/bases/ukraine/queue.csv
 python -m lead_finder.outreach rerender              # після ручних правок short_name / services
 python -m lead_finder.outreach send --limit 20       # тестовий показ, нічого не надсилає
 python -m lead_finder.outreach send --limit 20 --live
@@ -76,12 +85,12 @@ python -m lead_finder.outreach followup --live       # одне нагадува
 ```
 
 1. **Gmail:** увімкни двоетапну перевірку, створи «Пароль застосунку» і встав його в `EMAIL_PASS`.
-2. **prepare:** відкрий `data/outreach_queue.csv` і перевір `short_name`. Щоб пропустити компанію, постав `send` = `no`. Тексти листів редагуються в розділі «Шаблони» програми (зберігаються в `data/templates.json`; стандартні лежать у `lead_finder/outreach/templates.py`).
+2. **prepare:** відкрий `data/bases/<база>/queue.csv` і перевір `short_name`. Щоб пропустити компанію, постав `send` = `no`. Тексти листів редагуються в розділі «Шаблони» програми (зберігаються в `data/templates.json`; стандартні лежать у `lead_finder/outreach/templates.py`).
 3. **Щодня:** `check` → `followup --live` → `send --live`. Колонку `tg_text` копіюй і надсилай вручну за посиланням з `telegram`.
 
 ### Запуск одною командою
 
-`scripts/run.sh` (або `scripts/run.sh 15 3`, щоб змінити кількість листів і Telegram-контактів) запускає `python -m lead_finder.outreach daily`:
+`scripts/run.sh` (або `scripts/run.sh 15 3 london`: кількість листів, Telegram-контактів і база) запускає `python -m lead_finder.outreach daily`:
 1. перевіряє відповіді;
 2. обирає 5 компаній для Telegram (їм лист не надсилається);
 3. надсилає нагадування і 10 нових листів, спершу компаніям з вищим `priority`;

@@ -6,15 +6,16 @@ from urllib.parse import quote
 
 import customtkinter as ctk
 
-from lead_finder import paths
+from lead_finder.gui.state import read_all_queues
 from lead_finder.gui.theme import MUTED
 from lead_finder.gui.widgets import Page, button, card, tiles
-from lead_finder.outreach import config, mailer, store
+from lead_finder.outreach import config, mailer
 
 
 class RepliesPage(Page):
     title = "Відповіді"
-    subtitle = "Шукає у вхідних Gmail листи від компаній, яким ти писав. Відповідай їм зі своєї пошти."
+    subtitle = ("Шукає у вхідних Gmail листи від компаній, яким ти писав, з усіх баз. "
+                "Відповідай їм зі своєї пошти.")
 
     def build(self, body) -> None:
         self.check_btn = button(self.actions, "Перевірити пошту", self.check, width=170, height=38,
@@ -33,7 +34,7 @@ class RepliesPage(Page):
 
     def refresh(self) -> None:
         app = self.app
-        rows = store.read_csv(paths.QUEUE)
+        rows = read_all_queues()
         st = Counter(r.get("status") for r in rows)
         emailed = st.get("sent", 0) + st.get("followed_up", 0) + st.get("replied", 0)
         tiles(self.tiles, [
@@ -58,7 +59,7 @@ class RepliesPage(Page):
             c.grid_columnconfigure(0, weight=1)
             ctk.CTkLabel(c, text=r.get("short_name") or r.get("name"), anchor="w", font=app.font(14, "bold")).grid(
                 row=0, column=0, sticky="ew", padx=16, pady=(10, 0))
-            ctk.CTkLabel(c, text=f"{r['email']}  ·  написали {r.get('sent_at', '')[:10]}  ·  "
+            ctk.CTkLabel(c, text=f"{r['email']}  ·  база «{r['_base']}»  ·  написали {r.get('sent_at', '')[:10]}  ·  "
                                  f"відповіли {r.get('replied_at', '')[:10]}", anchor="w", text_color=MUTED).grid(
                 row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
             url = f"https://mail.google.com/mail/u/0/#search/{quote('from:' + r['email'])}"
