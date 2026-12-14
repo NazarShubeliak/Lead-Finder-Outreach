@@ -200,8 +200,9 @@ class LettersPage(Page):
         followup = self.is_followup() if followup is None else followup
         if followup:
             subj = r["subject"] if r["subject"].lower().startswith("re:") else f"Re: {r['subject']}"
-            return mailer.build(r["email"], subj, r.get("fu_body") or templates.render(templates.FOLLOWUP, r), r["message_id"])
-        return mailer.build(r["email"], r["subject"], r["body"])
+            return mailer.build(r["email"], subj, r.get("fu_body") or templates.render_key("FOLLOWUP", r),
+                                r["message_id"], lang=templates.lang_of(r))
+        return mailer.build(r["email"], r["subject"], r["body"], lang=templates.lang_of(r))
 
     # --- відображення ---
 
@@ -260,7 +261,9 @@ class LettersPage(Page):
         self.card.grid()
         m = self.make_msg(r)
         self.company.configure(text=r.get("short_name") or r.get("name"))
-        parts = [r.get("name", ""), r.get("city", ""), r.get("services") or "послуги не визначені",
+        parts = [r.get("name", ""), ", ".join(p for p in (r.get("city"), r.get("country")) if p),
+                 "лист англійською" if templates.lang_of(r) == "en" else "",
+                 r.get("services") or "послуги не визначені",
                  f"★ {r.get('rating') or '—'} ({r.get('reviews') or 0} відгуків)"]
         if r.get("telegram"):
             parts.append("є Telegram")
@@ -329,7 +332,7 @@ class LettersPage(Page):
         fields = {"email": self.to.get().strip()}
         body = self.body_box.get("1.0", "end").rstrip()
         if self.is_followup():
-            if body != templates.render(templates.FOLLOWUP, r).rstrip():
+            if body != templates.render_key("FOLLOWUP", r).rstrip():
                 fields["fu_body"] = body
         else:
             fields.update(subject=self.subject.get().strip(), body=body)

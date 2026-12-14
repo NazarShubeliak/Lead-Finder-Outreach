@@ -31,9 +31,9 @@ def smtp_connect():
     return s
 
 
-def build(to: str, subject: str, body: str, reply_to_id: str = "") -> EmailMessage:
+def build(to: str, subject: str, body: str, reply_to_id: str = "", lang: str = "uk") -> EmailMessage:
     m = EmailMessage()
-    m["From"] = email.utils.formataddr((config.SENDER_NAME, config.EMAIL_USER))
+    m["From"] = email.utils.formataddr((config.sender_name(lang), config.EMAIL_USER))
     m["To"] = to
     m["Subject"] = subject
     m["Date"] = email.utils.formatdate(localtime=True)
@@ -105,7 +105,7 @@ def check_replies() -> list[str]:
     for r in waiting:
         domain = r["email"].split("@")[-1].lower()
         # загальні поштові сервіси: шукаємо точну адресу, для доменів компаній - будь-кого з домену
-        who = r["email"] if domain in ("gmail.com", "ukr.net", "i.ua", "outlook.com", "yahoo.com") else "@" + domain
+        who = r["email"] if domain in store.FREE_MAIL else "@" + domain
         since = datetime.fromisoformat(r["sent_at"]).strftime("%d-%b-%Y")
         typ, data = imap.search(None, "FROM", f'"{who}"', "SINCE", since)
         if typ == "OK" and data and data[0].split():

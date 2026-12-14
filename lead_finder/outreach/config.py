@@ -24,6 +24,8 @@ EMAIL_PASS = ""  # для Gmail: пароль застосунку, не зви�
 SENDER_NAME = "Назар Шубеляк"
 SENDER_TG = "@nazarshb"
 PORTFOLIO = "https://nazarshubeliak.github.io/uk/"
+SENDER_NAME_EN = ""  # ім'я латиницею для англійських листів; порожнє = SENDER_NAME
+PORTFOLIO_EN = ""    # портфоліо для англійських листів; порожнє = PORTFOLIO
 
 TG_BOT_TOKEN = ""
 TG_CHAT_ID = ""
@@ -38,14 +40,24 @@ def _apply() -> None:
         return os.getenv(key) or str(_DEFAULTS[key])
 
     global SMTP_HOST, SMTP_PORT, SMTP_SSL, IMAP_HOST, EMAIL_USER, EMAIL_PASS
-    global SENDER_NAME, SENDER_TG, PORTFOLIO, TG_BOT_TOKEN, TG_CHAT_ID, DELAY_MIN, DELAY_MAX
+    global SENDER_NAME, SENDER_TG, PORTFOLIO, SENDER_NAME_EN, PORTFOLIO_EN
+    global TG_BOT_TOKEN, TG_CHAT_ID, DELAY_MIN, DELAY_MAX
     SMTP_HOST, SMTP_PORT = g("SMTP_HOST"), int(g("SMTP_PORT"))
     SMTP_SSL = (os.getenv("SMTP_SSL") or "1") == "1"
     IMAP_HOST = g("IMAP_HOST")
     EMAIL_USER, EMAIL_PASS = g("EMAIL_USER"), g("EMAIL_PASS")
     SENDER_NAME, SENDER_TG, PORTFOLIO = g("SENDER_NAME"), g("SENDER_TG"), g("PORTFOLIO")
+    SENDER_NAME_EN, PORTFOLIO_EN = g("SENDER_NAME_EN"), g("PORTFOLIO_EN")
     TG_BOT_TOKEN, TG_CHAT_ID = g("TG_BOT_TOKEN"), g("TG_CHAT_ID")
     DELAY_MIN, DELAY_MAX = int(g("DELAY_MIN")), int(g("DELAY_MAX"))
+
+
+def sender_name(lang: str = "uk") -> str:
+    return (SENDER_NAME_EN if lang == "en" else "") or SENDER_NAME
+
+
+def portfolio(lang: str = "uk") -> str:
+    return (PORTFOLIO_EN if lang == "en" else "") or PORTFOLIO
 
 
 def reload() -> None:

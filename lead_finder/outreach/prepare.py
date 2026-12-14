@@ -9,15 +9,7 @@ from bs4 import BeautifulSoup
 
 from lead_finder import paths
 from lead_finder.outreach import store, templates
-
-
-SERVICES = {
-    "таргетовану рекламу": ["таргет", "target", "meta ads", "facebook ads", "instagram ads"],
-    "контекстну рекламу": ["контекст", "google ads", "ppc", "пошукова реклама"],
-    "SMM": ["smm", "соцмереж", "соц. мереж"],
-    "SEO": ["seo", "просування сайт"],
-    "TikTok-рекламу": ["tiktok ads", "реклама в tiktok", "реклама tiktok"],
-}
+from lead_finder.outreach.services import find_services
 
 
 def short_name(name: str, website: str) -> str:
@@ -60,14 +52,25 @@ async def detect_services(http: httpx.AsyncClient, sem: asyncio.Semaphore, url: 
             text = BeautifulSoup(r.text, "html.parser").get_text(" ").lower()
         except Exception:
             return []
-    return [name for name, kws in SERVICES.items() if any(k in text for k in kws)]
+    return find_services(text)
+
+
+def country_of(lead: dict) -> str:
+    """Код країни (UA, PL, US…): з Google Places, а для старих записів і списку сайтів — здогадка."""
+    if lead.get("country"):
+        return lead["country"].upper()
+    if "Україна" in (lead.get("address") or "") or "+380" in (lead.get("phones") or ""):
+        return "UA"
+    if urlparse(lead.get("website") or "").netloc.endswith(".ua"):
+        return "UA"
+    return ""
 
 
 def render_row(row: dict) -> None:
-    """Заповнює subject / body / tg_text рядка за поточними шаблонами."""
-    row["subject"] = templates.render(templates.SUBJECT, row)
-    row["body"] = templates.render(templates.BODY, row)
-    row["tg_text"] = templates.render(templates.TG_TEXT, row)
+    """Заповнює subject / body / tg_text рядка за поточними шаблонами його мови."""
+    row["subject"] = templates.render_key("SUBJECT", row)
+    row["body"] = templates.render_key("BODY", row)
+    row["tg_text"] = templates.render_key("TG_TEXT", row)
 
 
 async def prepare_queue() -> None:
@@ -88,8 +91,10 @@ async def prepare_queue() -> None:
         if em.lower() in known or l["name"].lower() in known:
             continue
         known |= {em.lower(), l["name"].lower()}
+        country = country_of(l)
         new.append({"name": l["name"], "website": l.get("website", ""), "email": em,
-                    "telegram": tg, "address": l.get("address", ""),
+                    "telegram": tg, "address": l.get("address", ""), "city": l.get("city", ""),
+                    "country": country, "lang": templates.lang_for_country(country),
                     "rating": l.get("rating", ""), "reviews": l.get("reviews", "")})
 
     print(f"Нових компаній для черги: {len(new)}")
@@ -102,7 +107,8 @@ async def prepare_queue() -> None:
     for n, svc in zip(new, services):
         row = {k: "" for k in store.FIELDS}
         row.update(send="yes", name=n["name"], short_name=short_name(n["name"], n["website"]),
-                   city=city_of(n["address"]), services=", ".join(svc),
+                   city=n["city"] or city_of(n["address"]), country=n["country"], lang=n["lang"],
+                   services=", ".join(svc),
                    email=n["email"], telegram=n["telegram"], status="pending",
                    website=n["website"], rating=n["rating"], reviews=n["reviews"])
         row["priority"] = str(store.priority(row))

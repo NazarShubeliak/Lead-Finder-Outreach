@@ -16,11 +16,15 @@ DEFAULT_QUERIES = ["маркетингова агенція", "digital аген�
 DEFAULT_CITIES = ["Київ", "Львів", "Харків", "Одеса", "Дніпро", "Запоріжжя", "Вінниця",
                   "Івано-Франківськ", "Тернопіль", "Луцьк", "Рівне", "Хмельницький", "Житомир",
                   "Чернівці", "Ужгород", "Полтава", "Черкаси", "Чернігів", "Суми", "Миколаїв"]
+# Для інших країн: Google краще знаходить за запитами англійською (або мовою країни)
+ENGLISH_QUERIES = ["marketing agency", "digital marketing agency", "advertising agency",
+                   "social media agency", "PPC agency"]
 
 
 class SearchPage(Page):
     title = "Пошук компаній"
-    subtitle = "Знаходить компанії в Google Maps і збирає з їхніх сайтів email, телефон і соцмережі."
+    subtitle = ("Знаходить компанії в Google Maps у будь-якій країні і збирає з їхніх сайтів email, телефон "
+                "і соцмережі.\nКомпаніям з України лист піде українською, з інших країн — англійською.")
 
     def build(self, body) -> None:
         app = self.app
@@ -28,7 +32,7 @@ class SearchPage(Page):
         body.grid_columnconfigure((0, 1), weight=1, uniform="col")
         body.grid_rowconfigure(1, weight=1)
 
-        def column(col: int, title: str, hint: str, default: list[str]):
+        def column(col: int, title: str, hint: str, default: list[str], preset: tuple[str, list[str]] | None = None):
             c = card(body)
             c.grid(row=1, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
             c.grid_columnconfigure(0, weight=1)
@@ -46,20 +50,26 @@ class SearchPage(Page):
             links = ctk.CTkFrame(c, fg_color="transparent")
             links.grid(row=3, column=0, sticky="ew", padx=8, pady=(0, 8))
 
-            def reset():
+            def fill(values: list[str]):
                 box.delete("1.0", "end")
-                box.insert("1.0", "\n".join(default))
+                box.insert("1.0", "\n".join(values))
                 self.update_estimate()
 
             def clear():
                 box.delete("1.0", "end")
                 self.update_estimate()
-            button(links, "Як було", reset, "ghost", width=80, height=26).pack(side="left")
+            button(links, "Як було", lambda: fill(default), "ghost", width=80, height=26).pack(side="left")
+            if preset:
+                button(links, preset[0], lambda: fill(preset[1]), "ghost", width=80, height=26).pack(side="left")
             button(links, "Очистити", clear, "ghost", width=80, height=26).pack(side="left")
             return box, count
 
-        self.queries, self.q_count = column(0, "Що шукати", "Кожен запит з нового рядка", DEFAULT_QUERIES)
-        self.cities, self.c_count = column(1, "Де шукати", "Кожне місто з нового рядка", DEFAULT_CITIES)
+        self.queries, self.q_count = column(
+            0, "Що шукати", "Кожен запит з нового рядка. Для інших країн — англійською.", DEFAULT_QUERIES,
+            ("Англійські", ENGLISH_QUERIES))
+        self.cities, self.c_count = column(
+            1, "Де шукати", "Місто або країна, з нового рядка: «Kraków, Poland», «London», «Germany»",
+            DEFAULT_CITIES)
 
         bottom = card(body)
         bottom.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
@@ -93,7 +103,7 @@ class SearchPage(Page):
     def update_estimate(self) -> None:
         q, c = self._lines(self.queries), self._lines(self.cities)
         self.q_count.configure(text=plural(len(q), "запит", "запити", "запитів"))
-        self.c_count.configure(text=plural(len(c), "місто", "міста", "міст"))
+        self.c_count.configure(text=plural(len(c), "місце", "місця", "місць"))
         n = len(q) * len(c)
         pages = (int(self.max_var.get()) + 19) // 20
         self.estimate.configure(
@@ -121,7 +131,7 @@ class SearchPage(Page):
             return
         queries, cities, mx = self._lines(self.queries), self._lines(self.cities), self.max_var.get()
         if not queries or not cities:
-            self.app.notify("Додай хоча б один запит і одне місто", "warn")
+            self.app.notify("Додай хоча б один запит і одне місто чи країну", "warn")
             return
         auto = self.auto_prepare.get()
         self.stop_flag.clear()
@@ -130,7 +140,7 @@ class SearchPage(Page):
             total = len(cities)
             for i, city in enumerate(cities, 1):
                 if self.stop_flag.is_set():
-                    self.app.notify(f"Пошук зупинено після {i - 1} з {total} міст", "warn")
+                    self.app.notify(f"Пошук зупинено після {i - 1} з {total} місць", "warn")
                     break
                 self.app.post("status", f"Пошук: {city} ({i}/{total})")
                 self.app.post("progress", (i - 1) / total)

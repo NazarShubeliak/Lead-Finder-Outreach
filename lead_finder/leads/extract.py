@@ -92,18 +92,27 @@ def decode_cfemail(hex_str: str) -> str:
         return ""
 
 
-def clean_phone(p: str) -> str:
-    digits = re.sub(r"\D", "", p)
-    if digits.startswith("380"):
+def clean_phone(p: str, country: str = "") -> str:
+    """Український номер -> +380XXXXXXXXX. Міжнародний (+48 …, 0044 …) -> +цифри.
+    Місцевий номер іншої країни лишаємо цифрами: без коду країни його не перевести."""
+    raw = (p or "").strip()
+    digits = re.sub(r"\D", "", raw)
+    intl = raw.startswith(("+", "00"))
+    if raw.startswith("00"):
         digits = digits[2:]
-    elif digits.startswith("80"):
-        digits = digits[1:]
-    if len(digits) != 10 or not digits.startswith("0"):
-        return ""
-    return f"+38{digits}"
+    if country in ("", "UA") or digits.startswith("380"):
+        ua = digits[2:] if digits.startswith("380") else digits[1:] if digits.startswith("80") else digits
+        if len(ua) == 10 and ua.startswith("0"):
+            return f"+38{ua}"
+    if intl and 8 <= len(digits) <= 15 and not digits.startswith("380"):
+        return f"+{digits}"
+    if country not in ("", "UA") and not intl and 6 <= len(digits) <= 15:
+        return digits
+    return ""
 
 
-def extract(html: str, base_url: str) -> dict:
+def extract(html: str, base_url: str, country: str = "") -> dict:
+    """country — код країни компанії (UA, PL…); порожній = як для України."""
     soup = BeautifulSoup(html, "html.parser")
     text = soup.get_text(" ", strip=True)
     hrefs = [a.get("href", "") for a in soup.find_all("a")]
@@ -118,8 +127,9 @@ def extract(html: str, base_url: str) -> dict:
     emails = {e for e in emails
               if EMAIL_RE.fullmatch(e) and not any(b in e for b in BAD_EMAIL_PARTS)}
 
-    phones = {clean_phone(h[4:]) for h in hrefs if h.lower().startswith("tel:")}
-    phones |= {clean_phone(m) for m in PHONE_RE.findall(text)}
+    phones = {clean_phone(unquote(h[4:]), country) for h in hrefs if h.lower().startswith("tel:")}
+    if country in ("", "UA"):  # у тексті сторінки шукаємо лише українські номери: інші формати надто різні
+        phones |= {clean_phone(m) for m in PHONE_RE.findall(text)}
     phones.discard("")
 
     social = {}

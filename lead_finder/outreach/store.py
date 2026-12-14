@@ -7,11 +7,16 @@ from urllib.parse import urlparse
 from lead_finder import paths
 
 
-FIELDS = ["send", "priority", "name", "short_name", "city", "services", "email", "telegram",
+FIELDS = ["send", "priority", "name", "short_name", "city", "country", "lang", "services", "email", "telegram",
           "website", "rating", "reviews", "subject", "body", "tg_text", "status", "sent_at",
           "message_id", "followup_at", "fu_body", "replied_at", "tg_status", "notes"]
 
-FREE_MAIL = ("gmail.com", "ukr.net", "i.ua", "outlook.com", "yahoo.com", "meta.ua", "hotmail.com")
+# Загальні поштові сервіси: адреса на них не прив'язана до домену компанії
+FREE_MAIL = ("gmail.com", "ukr.net", "i.ua", "outlook.com", "yahoo.com", "meta.ua", "hotmail.com",
+             "live.com", "icloud.com", "me.com", "aol.com", "proton.me", "protonmail.com", "mail.com",
+             "gmx.com", "gmx.de", "gmx.net", "web.de", "t-online.de", "wp.pl", "onet.pl", "o2.pl",
+             "interia.pl", "seznam.cz", "yahoo.co.uk", "hotmail.co.uk", "btinternet.com", "orange.fr",
+             "libero.it", "googlemail.com")
 
 
 def read_csv(path: Path) -> list[dict]:

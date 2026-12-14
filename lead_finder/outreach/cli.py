@@ -119,7 +119,7 @@ def cmd_send(args) -> int:
                        message_id=msg["Message-ID"])
         store.write_queue(queue)  # зберігаємо після кожного листа
 
-    make = lambda r: mailer.build(r["email"], r["subject"], r["body"])
+    make = lambda r: mailer.build(r["email"], r["subject"], r["body"], lang=templates.lang_of(r))
 
     def on_edit(r, subj, body):
         r["subject"], r["body"] = subj, body
@@ -150,8 +150,8 @@ def cmd_followup(args) -> int:
 
     def make(r):
         subj = r["subject"] if r["subject"].lower().startswith("re:") else f"Re: {r['subject']}"
-        return mailer.build(r["email"], subj, r.get("fu_body") or templates.render(templates.FOLLOWUP, r),
-                            r["message_id"])
+        return mailer.build(r["email"], subj, r.get("fu_body") or templates.render_key("FOLLOWUP", r),
+                            r["message_id"], lang=templates.lang_of(r))
 
     def on_edit(r, subj, body):
         r["fu_body"] = body  # тема нагадування завжди "Re: <тема першого листа>", щоб лишитись у ланцюжку

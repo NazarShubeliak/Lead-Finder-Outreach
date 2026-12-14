@@ -1,7 +1,8 @@
 """Пошук компаній і збір контактів з термінала.
 
 Два джерела компаній:
-  1) Google Places API:  python -m lead_finder.leads -q "маркетингова агенція Львів" -q "digital агенція Київ"
+  1) Google Places API, будь-яка країна:
+       python -m lead_finder.leads -q "маркетингова агенція Львів" -q "marketing agency Kraków, Poland"
   2) Свій список сайтів (наприклад, з рейтингу агенцій):  python -m lead_finder.leads --urls data/sites.txt
 
 Можна поєднувати. Результат дописується в data/leads.csv, дублікати за доменом пропускаються.
@@ -26,6 +27,8 @@ async def main() -> None:
     ap.add_argument("--max", type=int, default=60, help="Максимум компаній на один запит (до 60)")
     ap.add_argument("--urls", help="Файл зі списком сайтів, по одному на рядок")
     ap.add_argument("-o", "--out", default=str(paths.LEADS), help="Файл результату")
+    ap.add_argument("--lang", default="", help="Мова результатів Google (uk, en, pl…); "
+                                               "за замовчуванням uk для запитів кирилицею, інакше en")
     args = ap.parse_args()
 
     if not args.query and not args.urls:
@@ -37,7 +40,7 @@ async def main() -> None:
 
     async with client() as http:
         for q in args.query:
-            found = await places_search(http, q, args.max)
+            found = await places_search(http, q, args.max, args.lang)
             print(f"🔎 {q}: {len(found)} компаній")
             leads += found
 
@@ -45,7 +48,8 @@ async def main() -> None:
             for line in Path(args.urls).read_text(encoding="utf-8").splitlines():
                 line = line.strip()
                 if line and not line.startswith("#"):
-                    leads.append({"website": line, "source": f"list: {args.urls}"})
+                    country = "UA" if domain_of(norm_url(line)).endswith(".ua") else ""
+                    leads.append({"website": line, "country": country, "source": f"list: {args.urls}"})
 
         # Дедуплікація: за доменом (і проти вже збережених у CSV)
         unique, no_site = {}, []

@@ -2,7 +2,7 @@
 
 A desktop tool that finds B2B leads, enriches them with contacts from their websites, and runs personalised email outreach with human review, follow-ups and reply tracking.
 
-Built to find and contact marketing agencies across Ukraine: from a Google search to a reviewed, personalised email in the agency's inbox.
+Built to find and contact marketing agencies in Ukraine, Europe and the US: from a Google search to a reviewed, personalised email in the agency's inbox.
 
 ![Reviewing a personalised email before sending](docs/screenshots/review.png)
 
@@ -11,16 +11,18 @@ Built to find and contact marketing agencies across Ukraine: from a Google searc
 ## Features
 
 **Lead search**
-- Finds companies through the official **Google Places API (New)**: name, website, phone, address, rating. Up to 60 results per query, with pagination.
+- Finds companies through the official **Google Places API (New)** in **any country or city**: name, website, phone, address, city, country, rating. Up to 60 results per query, with pagination.
+  - Cyrillic queries get Ukrainian results, others English (`--lang` to override).
 - Crawls each company's website in parallel (`asyncio` + `httpx`) and extracts **emails, phones, Telegram, Instagram, Facebook and LinkedIn**.
   - If the homepage has no email, it follows "Contacts" / "About" pages.
   - Decodes Cloudflare-obfuscated emails.
-  - Normalises Ukrainian phone numbers to `+380…`.
+  - Normalises Ukrainian phone numbers to `+380…` and international ones to `+<country code>…`.
   - Keeps the company's own social accounts and drops links to their clients or employees.
 - Detects marketplace or social-only "websites" (Prom, Instagram, Linktree…), strips UTM tags, and deduplicates by domain across runs.
 
 **Outreach**
 - Generates a **personalised email for every company**: a cleaned-up brand name, city, and the services found on its site (PPC, paid social, SMM, SEO).
+- **Language by country:** Ukrainian companies get the Ukrainian template, everyone else the English one (with your name in Latin letters and an English portfolio link, if set). The `lang` column in the queue can be changed by hand.
 - Puts the best leads first using a **priority score**: corporate email, an active Telegram, rating and number of reviews.
 - **Human-in-the-loop review:** every email is shown before sending. You can approve, edit, postpone or skip a company for good.
 - Sends over SMTP with randomised pauses and a daily limit, so a mailbox never turns into a spam cannon.
@@ -31,7 +33,7 @@ Built to find and contact marketing agencies across Ukraine: from a Google searc
 **Interface**
 - An **Overview** page with today's to-do list and the funnel, so it's always clear what to do next.
 - Review emails one by one: approve, edit, postpone or skip; undo with **← Back**; keyboard shortcuts (Ctrl+Enter approves).
-- **Editable templates** for the email, follow-up and Telegram message: variables like `{short_name}` and `{services_phrase}`, a live preview on a real company from the queue, and validation. Saving offers to update emails already in the queue, leaving hand-edited ones alone.
+- **Editable templates** for the email, follow-up and Telegram message, in Ukrainian and English: variables like `{short_name}` and `{services_phrase}`, a live preview on a real company from the queue, and validation. Saving offers to update emails already in the queue, leaving hand-edited ones alone.
 - A daily sending limit, an "approved" list with a confirmation before sending, and a stop button.
 - Light and dark themes.
 
@@ -99,6 +101,7 @@ Workflow: **Search → Letters → review → send**. The **Overview** page list
 
 ```bash
 python -m lead_finder.leads -q "marketing agency Lviv" --max 60   # search + enrich
+python -m lead_finder.leads -q "marketing agency Kraków, Poland"  # any country
 python -m lead_finder.leads --urls data/sites.txt                  # or crawl your own list of sites
 scripts/search_ukraine.sh                                          # 25 cities × 5 queries, resumable
 python -m lead_finder.outreach prepare                             # build the personalised queue
@@ -126,7 +129,8 @@ lead_finder/
     cli.py
   outreach/             email outreach: python -m lead_finder.outreach
     config.py             mail / signature / pacing settings from .env
-    templates.py          default texts, templates.json overrides, rendering
+    templates.py          default texts (uk, en), templates.json overrides, rendering
+    services.py           services we look for on sites, their names per language
     store.py              queue file: atomic writes, priority score
     prepare.py            build the personalised queue from leads.csv
     mailer.py             SMTP sending, IMAP reply check

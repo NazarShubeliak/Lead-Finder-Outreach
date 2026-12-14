@@ -49,7 +49,8 @@ async def enrich(http: httpx.AsyncClient, sem: asyncio.Semaphore, lead: dict) ->
             lead["status"] = "site unreachable"
             return lead
         lead["website"] = strip_tracking(final_url)
-        found = extract(html, final_url)
+        country = lead.get("country", "")
+        found = extract(html, final_url, country)
         if not lead.get("name"):
             soup = BeautifulSoup(html, "html.parser")
             lead["name"] = (soup.title.string or "").strip()[:80] if soup.title else ""
@@ -59,7 +60,7 @@ async def enrich(http: httpx.AsyncClient, sem: asyncio.Semaphore, lead: dict) ->
             for link in found["contact_links"]:
                 _, chtml = await fetch(http, link)
                 if chtml:
-                    extra = extract(chtml, link)
+                    extra = extract(chtml, link, country)
                     for k in ("emails", "phones", "telegram", "instagram", "facebook", "linkedin"):
                         found[k] |= extra[k]
                 if found["emails"]:

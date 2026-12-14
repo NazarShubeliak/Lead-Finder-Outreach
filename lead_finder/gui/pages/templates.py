@@ -21,16 +21,25 @@ TEMPLATE_TABS = {  # вкладка -> (шаблон тексту, шаблон 
     "Telegram": ("TG_TEXT", None, "Текст для повідомлення в Telegram, яке ти надсилаєш вручну."),
 }
 QUEUE_FIELD = {"SUBJECT": "subject", "BODY": "body", "TG_TEXT": "tg_text"}  # нагадування складається при надсиланні
-SAMPLE_ROW = {"short_name": "Orbit SMM", "city": "Львів", "services": "контекстну рекламу, SMM"}
+SAMPLE_ROWS = {  # приклад для перегляду, якщо в черзі немає компаній цією мовою
+    "uk": {"short_name": "Orbit SMM", "city": "Львів", "services": "контекстну рекламу, SMM", "lang": "uk"},
+    "en": {"short_name": "Orbit Media", "city": "Manchester", "services": "контекстну рекламу, SMM", "lang": "en"},
+}
+
+
+def copy_templates(src: dict) -> dict:
+    return {lang: dict(texts) for lang, texts in src.items()}
 
 
 class TemplatesPage(Page):
     title = "Шаблони"
-    subtitle = "Тексти листів і повідомлень. Змінні у фігурних дужках замінюються даними кожної компанії."
+    subtitle = ("Тексти листів і повідомлень. Змінні у фігурних дужках замінюються даними кожної компанії.\n"
+                "Українським компаніям іде українська версія, компаніям з інших країн — англійська.")
 
     def build(self, body) -> None:
         app = self.app
-        self.drafts = {k: getattr(templates, k) for k in templates.TEMPLATE_KEYS}
+        self.drafts = copy_templates(templates.CURRENT)
+        self.lang = "uk"
         self.tab = "Лист"
         self.samples: list[dict] = []
         self.sample_idx = 0
@@ -46,6 +55,10 @@ class TemplatesPage(Page):
                                            font=app.font(13, "bold"), height=34)
         self.tabs.set(self.tab)
         self.tabs.pack(side="left")
+        self.langs = ctk.CTkSegmentedButton(bar, values=list(templates.LANGS.values()), command=self.switch_lang,
+                                            height=34)
+        self.langs.set(templates.LANGS[self.lang])
+        self.langs.pack(side="left", padx=(10, 0))
         self.tab_hint = ctk.CTkLabel(bar, text="", text_color=MUTED, justify="left", anchor="w")
         self.tab_hint.pack(side="left", padx=16, fill="x", expand=True)
 
@@ -128,9 +141,9 @@ class TemplatesPage(Page):
 
     def store_current(self) -> None:
         body_key, subj_key = self.keys()
-        self.drafts[body_key] = self.body_box.get("1.0", "end-1c")
+        self.drafts[self.lang][body_key] = self.body_box.get("1.0", "end-1c")
         if subj_key:
-            self.drafts[subj_key] = self.subject.get()
+            self.drafts[self.lang][subj_key] = self.subject.get()
 
     def load_tab(self) -> None:
         body_key, subj_key = self.keys()
@@ -139,12 +152,12 @@ class TemplatesPage(Page):
             self.subject_lbl.grid()
             self.subject.grid()
             self.subject.delete(0, "end")
-            self.subject.insert(0, self.drafts[subj_key])
+            self.subject.insert(0, self.drafts[self.lang][subj_key])
         else:
             self.subject_lbl.grid_remove()
             self.subject.grid_remove()
         self.body_box.delete("1.0", "end")
-        self.body_box.insert("1.0", self.drafts[body_key])
+        self.body_box.insert("1.0", self.drafts[self.lang][body_key])
         self.body_box.edit_reset()
         self.changed(now=True)
 
@@ -152,6 +165,13 @@ class TemplatesPage(Page):
         self.store_current()
         self.tab = value
         self.load_tab()
+
+    def switch_lang(self, value: str) -> None:
+        self.store_current()
+        self.lang = next(code for code, name in templates.LANGS.items() if name == value)
+        self.sample_idx = 0
+        self.load_tab()
+        self.refresh()
 
     def insert_var(self, var: str) -> None:
         w = self.last_field if self.last_field is not None else self.body_box
@@ -173,18 +193,20 @@ class TemplatesPage(Page):
             tag = "var" if m.group(1) in templates.TEMPLATE_VARS else "bad"
             tb.tag_add(tag, f"1.0+{m.start()}c", f"1.0+{m.end()}c")
 
-    def errors(self) -> dict[str, str]:
+    def errors(self) -> dict[tuple[str, str], str]:
         names = {"SUBJECT": "Тема листа", "BODY": "Лист", "FOLLOWUP": "Нагадування", "TG_TEXT": "Telegram"}
         out = {}
-        for k in templates.TEMPLATE_KEYS:
-            if not self.drafts[k].strip():
-                out[k] = f"{names[k]}: текст порожній"
-            elif err := templates.check_template(self.drafts[k]):
-                out[k] = f"{names[k]}: {err}"
+        for lang, texts in self.drafts.items():
+            for k in templates.TEMPLATE_KEYS:
+                label = f"{names[k]} ({templates.LANGS[lang]})"
+                if not texts[k].strip():
+                    out[(lang, k)] = f"{label}: текст порожній"
+                elif err := templates.check_template(texts[k]):
+                    out[(lang, k)] = f"{label}: {err}"
         return out
 
     def dirty(self) -> bool:
-        return any(self.drafts[k] != getattr(templates, k) for k in templates.TEMPLATE_KEYS)
+        return self.drafts != templates.CURRENT
 
     def changed(self, now: bool = False) -> None:
         """Після будь-якої правки: підсвітка, помилки, попередній перегляд (з невеликою затримкою)."""
@@ -202,8 +224,9 @@ class TemplatesPage(Page):
         self.highlight()
         errs = self.errors()
         body_key, subj_key = self.keys()
-        here = [errs[k] for k in (subj_key, body_key) if k in errs]
-        other = [e for k, e in errs.items() if k not in (subj_key, body_key)]
+        mine = {(self.lang, subj_key), (self.lang, body_key)}
+        here = [e for k, e in errs.items() if k in mine]
+        other = [e for k, e in errs.items() if k not in mine]
         self.error.configure(text="\n".join(here + (["Помилка в іншій вкладці — " + other[0]] if other else [])))
         dirty = self.dirty()
         can_save = dirty and not errs
@@ -216,8 +239,9 @@ class TemplatesPage(Page):
     # --- попередній перегляд ---
 
     def refresh(self) -> None:
-        rows = [r for r in read_queue() if r.get("status") == "pending" and r.get("email")]
-        self.samples = store.by_priority(rows)[:30] or [SAMPLE_ROW]
+        rows = [r for r in read_queue() if r.get("status") == "pending" and r.get("email")
+                and templates.lang_of(r) == self.lang]
+        self.samples = store.by_priority(rows)[:30] or [SAMPLE_ROWS[self.lang]]
         self.sample_idx %= len(self.samples)
         self.changed(now=True)
 
@@ -227,12 +251,12 @@ class TemplatesPage(Page):
             self.changed(now=True)
 
     def render_preview(self, errs: dict) -> None:
-        r = self.samples[self.sample_idx] if self.samples else SAMPLE_ROW
-        demo = " (приклад)" if r is SAMPLE_ROW else ""
+        r = self.samples[self.sample_idx] if self.samples else SAMPLE_ROWS[self.lang]
+        demo = " (приклад)" if r is SAMPLE_ROWS[self.lang] else ""
         self.sample_lbl.configure(text=f"{r['short_name']} · {r.get('city') or 'місто невідоме'} · "
                                        f"{r.get('services') or 'послуги не визначені'}{demo}")
         body_key, subj_key = self.keys()
-        subject_tpl = self.drafts["SUBJECT"]
+        subject_tpl = self.drafts[self.lang]["SUBJECT"]
 
         def safe(tpl: str) -> str:
             try:
@@ -249,20 +273,20 @@ class TemplatesPage(Page):
         self.pv_subject.configure(text=subj)
         self.preview.configure(state="normal")
         self.preview.delete("1.0", "end")
-        self.preview.insert("1.0", safe(self.drafts[body_key]))
+        self.preview.insert("1.0", safe(self.drafts[self.lang][body_key]))
         self.preview.configure(state="disabled")
 
     # --- збереження ---
 
     def revert(self) -> None:
-        self.drafts = {k: getattr(templates, k) for k in templates.TEMPLATE_KEYS}
+        self.drafts = copy_templates(templates.CURRENT)
         self.load_tab()
 
     def reset_default(self) -> None:
         body_key, subj_key = self.keys()
         for k in (body_key, subj_key):
             if k:
-                self.drafts[k] = templates.DEFAULT_TEMPLATES[k]
+                self.drafts[self.lang][k] = templates.DEFAULT_TEMPLATES[self.lang][k]
         self.load_tab()
         self.app.notify("Повернуто стандартний текст. Натисни «Зберегти шаблони», щоб застосувати")
 
@@ -272,13 +296,13 @@ class TemplatesPage(Page):
         if errs:
             self.app.notify(next(iter(errs.values())), "error")
             return
-        old = {k: getattr(templates, k) for k in templates.TEMPLATE_KEYS}
+        old = copy_templates(templates.CURRENT)
         try:
             templates.save_templates(self.drafts)
         except OSError as e:
             self.app.notify(f"Не вдалося зберегти {paths.TEMPLATES_FILE}: {e}", "error")
             return
-        self.drafts = {k: getattr(templates, k) for k in templates.TEMPLATE_KEYS}
+        self.drafts = copy_templates(templates.CURRENT)
         msg = "Шаблони збережено"
         if self.app.pages["letters"].sending:
             msg += ". Черга не оновлювалась, бо зараз надсилаються листи"
@@ -296,7 +320,8 @@ class TemplatesPage(Page):
         Поле оновлюється, лише якщо його текст досі збігається зі старим шаблоном,
         тобто ти його не редагував вручну.
         """
-        changed = [k for k in QUEUE_FIELD if old[k] != getattr(templates, k)]
+        changed = [(lang, k) for lang in templates.LANGS for k in QUEUE_FIELD
+                   if old[lang][k] != templates.CURRENT[lang][k]]
         if not changed:
             return 0
         with QUEUE_LOCK:
@@ -306,14 +331,16 @@ class TemplatesPage(Page):
                 if r.get("status") != "pending":
                     continue
                 upd, kept = {}, False
-                for k in changed:
+                for lang, k in changed:
+                    if lang != templates.lang_of(r):
+                        continue
                     f = QUEUE_FIELD[k]
                     try:
-                        same = r.get(f, "") == templates.render(old[k], r)
+                        same = r.get(f, "") == templates.render(old[lang][k], r)
                     except (KeyError, ValueError, IndexError):
                         same = False
                     if same:
-                        upd[f] = templates.render(getattr(templates, k), r)
+                        upd[f] = templates.render(templates.CURRENT[lang][k], r)
                     else:
                         kept = True
                 if upd:
