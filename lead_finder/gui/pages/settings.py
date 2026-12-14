@@ -7,10 +7,11 @@ import customtkinter as ctk
 from dotenv import dotenv_values
 
 from lead_finder import paths
+from lead_finder.gui.state import QUEUE_LOCK
 from lead_finder.gui.theme import CARD_2, MUTED, OK_TEXT, WARN_TEXT
 from lead_finder.gui.utils import REQUIRED, save_env
 from lead_finder.gui.widgets import Page, button, card
-from lead_finder.outreach import config, mailer
+from lead_finder.outreach import config, mailer, prepare, templates
 
 
 SETTINGS = [
@@ -27,7 +28,8 @@ SETTINGS = [
         ("SENDER_NAME", "Ім'я", False, ""),
         ("SENDER_TG", "Твій Telegram", False, "Наприклад: @username"),
         ("PORTFOLIO", "Портфоліо", False, "Посилання, яке побачить агенція"),
-        ("SENDER_NAME_EN", "Ім'я латиницею", False, "Для листів англійською, напр. Nazar Shubeliak. Порожнє = як вище"),
+        ("SENDER_NAME_EN", "Ім'я латиницею", False,
+         "Для листів англійською. Порожнє = транслітерація імені вище (Назар Шубеляк → Nazar Shubeliak)"),
         ("PORTFOLIO_EN", "Портфоліо англійською", False, "Для листів англійською. Порожнє = як вище"),
     ]),
     ("Надсилання", "Випадкова пауза між листами, щоб пошта не потрапила в спам.", [
@@ -120,10 +122,29 @@ class SettingsPage(Page):
     def save(self) -> None:
         values = {k: e.get().strip() for k, e in self.entries.items()}
         values["EMAIL_PASS"] = values["EMAIL_PASS"].replace(" ", "")  # Google показує пароль групами з пробілами
+        old_signature = {lang: templates.signature(lang) for lang in templates.LANGS}
         save_env({k: v or None for k, v in values.items()})  # порожнє поле прибираємо з .env
         config.reload()
         self.dirty_lbl.configure(text="")
-        self.app.notify("Налаштування збережено", "ok")
+        msg = "Налаштування збережено"
+        if self.app.pages["letters"].sending:
+            msg += ". Складені листи не оновлювались, бо зараз надсилаються листи"
+        else:
+            try:
+                with QUEUE_LOCK:
+                    updated, kept = prepare.update_signature(old_signature)
+            except PermissionError as e:
+                self.app.notify(f"Налаштування збережено, але не вдалося оновити листи: файл відкритий "
+                                f"в іншій програмі (Excel?): {e.filename}", "error")
+                updated, kept = 0, 0
+            else:
+                if updated:
+                    msg += f". Підпис оновлено в складених листах: {updated}"
+                    letters = self.app.pages["letters"]  # схвалені листи мали старий текст: переглянь їх ще раз
+                    letters.history, letters.approved = [], []
+                if kept:
+                    msg += f" (ще {kept} ти редагував вручну, їх не чіпав)"
+        self.app.notify(msg, "ok")
         self.app.refresh_all()
 
     def test_mail(self) -> None:

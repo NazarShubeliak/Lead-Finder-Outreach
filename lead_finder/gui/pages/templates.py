@@ -20,7 +20,7 @@ TEMPLATE_TABS = {  # вкладка -> (шаблон тексту, шаблон 
                                       "листів, з темою «Re: …» першого листа."),
     "Telegram": ("TG_TEXT", None, "Текст для повідомлення в Telegram, яке ти надсилаєш вручну."),
 }
-QUEUE_FIELD = {"SUBJECT": "subject", "BODY": "body", "TG_TEXT": "tg_text"}  # нагадування складається при надсиланні
+QUEUE_FIELD = templates.QUEUE_FIELDS  # нагадування складається при надсиланні
 SAMPLE_ROWS = {  # приклад для перегляду, якщо в черзі немає компаній цією мовою
     "uk": {"short_name": "Orbit SMM", "city": "Львів", "services": "контекстну рекламу, SMM", "lang": "uk"},
     "en": {"short_name": "Orbit Media", "city": "Manchester", "services": "контекстну рекламу, SMM", "lang": "en"},

@@ -120,6 +120,42 @@ async def prepare_queue(base: str) -> None:
     print(f"   Якщо виправив short_name чи services, запусти:  python -m lead_finder.outreach rerender --base {base}")
 
 
+def update_signature(old: dict[str, dict]) -> tuple[int, int]:
+    """Переписує складені (ще не надіслані) листи всіх баз під новий підпис (ім'я, Telegram, портфоліо).
+
+    old — {мова: templates.signature(мова)} до зміни налаштувань. Лист оновлюється, лише якщо
+    збігається з тим, що дав би шаблон зі старим підписом, тобто ти його не редагував вручну.
+    Повертає (оновлено листів, лишено як були).
+    """
+    new = {lang: templates.signature(lang) for lang in templates.LANGS}
+    if new == old:
+        return 0, 0
+    updated = kept = 0
+    for base, queue in store.all_queues().items():
+        changed = False
+        for r in queue:
+            lang = templates.lang_of(r)
+            if r.get("status") != "pending" or old[lang] == new[lang]:
+                continue
+            fields = {}
+            for key, f in templates.QUEUE_FIELDS.items():
+                tpl = templates.get(key, lang)
+                try:
+                    if r.get(f, "") == templates.render(tpl, r, old[lang]):
+                        fields[f] = templates.render(tpl, r, new[lang])
+                except (KeyError, ValueError, IndexError):
+                    pass
+            if fields and fields != {f: r.get(f, "") for f in fields}:
+                r.update(fields)
+                updated += 1
+                changed = True
+            elif not fields:
+                kept += 1
+        if changed:
+            store.write_queue(queue, base)
+    return updated, kept
+
+
 def rerender(base: str) -> int:
     """Перегенеровує subject/body/tg_text листів бази, які ще не надіслано. Повертає їх кількість."""
     queue = store.read_queue(base)

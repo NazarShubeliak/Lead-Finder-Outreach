@@ -158,10 +158,18 @@ def check_template(tpl: str) -> str:
     return ""
 
 
-def render(tpl: str, row: dict) -> str:
+QUEUE_FIELDS = {"SUBJECT": "subject", "BODY": "body", "TG_TEXT": "tg_text"}  # шаблон -> колонка черги
+
+
+def signature(lang: str = "uk") -> dict:
+    """Твої дані, що підставляються в листи цією мовою (з поточних налаштувань)."""
+    return {"sender": config.sender_name(lang), "tg": config.SENDER_TG, "portfolio": config.portfolio(lang)}
+
+
+def render(tpl: str, row: dict, sign: dict | None = None) -> str:
     lang = lang_of(row)
     return tpl.format(
-        sender=config.sender_name(lang), tg=config.SENDER_TG, portfolio=config.portfolio(lang),
+        **(sign or signature(lang)),
         short_name=row["short_name"], city=row["city"],
         services_phrase=services_phrase([s for s in row["services"].split(", ") if s], lang),
     )
