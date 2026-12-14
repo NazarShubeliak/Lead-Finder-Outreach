@@ -1,0 +1,62 @@
+"""Файл черги (outreach_queue.csv): читання, атомарний запис, пріоритет компаній."""
+
+import csv
+from pathlib import Path
+from urllib.parse import urlparse
+
+from lead_finder import paths
+
+
+FIELDS = ["send", "priority", "name", "short_name", "city", "services", "email", "telegram",
+          "website", "rating", "reviews", "subject", "body", "tg_text", "status", "sent_at",
+          "message_id", "followup_at", "fu_body", "replied_at", "tg_status", "notes"]
+
+FREE_MAIL = ("gmail.com", "ukr.net", "i.ua", "outlook.com", "yahoo.com", "meta.ua", "hotmail.com")
+
+
+def read_csv(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def write_queue(rows: list[dict]) -> None:
+    tmp = paths.QUEUE.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    tmp.replace(paths.QUEUE)  # атомарно: якщо скрипт впаде, черга не зіпсується
+
+
+def priority(row: dict) -> int:
+    """Чим вище, тим раніше пишемо. Від 0 до ~10."""
+    score = 0
+    em = row.get("email", "")
+    site_domain = urlparse(row.get("website", "")).netloc.removeprefix("www.")
+    if em:
+        dom = em.split("@")[-1]
+        score += 3 if (dom not in FREE_MAIL and site_domain and dom in site_domain) else 2
+    if row.get("telegram"):
+        score += 2
+    if row.get("services"):
+        score += 2  # бачимо, що вони ведуть рекламу, отже звіти їм точно актуальні
+    try:
+        if float(row.get("rating") or 0) >= 4.5 and int(float(row.get("reviews") or 0)) >= 10:
+            score += 2  # жива агенція з клієнтами
+        elif int(float(row.get("reviews") or 0)) >= 3:
+            score += 1
+    except ValueError:
+        pass
+    return score
+
+
+def ensure_priority(rows: list[dict]) -> None:
+    for r in rows:
+        if not r.get("priority"):
+            r["priority"] = str(priority(r))
+
+
+def by_priority(rows: list[dict]) -> list[dict]:
+    return sorted(rows, key=lambda r: int(r.get("priority") or 0), reverse=True)

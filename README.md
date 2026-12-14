@@ -38,7 +38,7 @@ Built to find and contact marketing agencies across Ukraine: from a Google searc
 **Engineering details**
 - The GUI never freezes: long tasks run in worker threads and report back to the Tk main loop through a queue.
 - The queue file is written atomically (write to `.tmp`, then replace), so a crash in the middle of a send can't corrupt it.
-- Each step also has a CLI (`leads.py`, `outreach.py`, shell scripts), so everything can be scripted without the GUI.
+- Each step also has a CLI (`python -m lead_finder.leads`, `python -m lead_finder.outreach`, shell scripts), so everything can be scripted without the GUI.
 - Secrets live only in a local `.env`. Lead data never leaves your machine.
 
 ## Screenshots
@@ -54,7 +54,7 @@ Built to find and contact marketing agencies across Ukraine: from a Google searc
 ## How it works
 
 ```
-Google Places API ──► leads.py ──► leads.csv ──► outreach.py prepare ──► outreach_queue.csv
+Google Places API ──► leads ──────► leads.csv ──► outreach prepare ──────► outreach_queue.csv
   (companies)        (crawl sites,   (lead base)   (personalise,           (statuses, edits,
                       extract contacts)             score, render)          message ids)
                                                                                  │
@@ -81,10 +81,10 @@ Python 3.10+, CustomTkinter, asyncio, httpx, BeautifulSoup, Google Places API (N
 ```bash
 git clone https://github.com/NazarShubeliak/lead-finder.git
 cd lead-finder
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
+python -m venv .venv
+source .venv/bin/activate       # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python app.py
+python -m lead_finder
 ```
 
 Then open **Settings** in the sidebar and fill in:
@@ -98,11 +98,11 @@ Workflow: **Search → Letters → review → send**. The **Overview** page list
 ## CLI
 
 ```bash
-python leads.py -q "marketing agency Lviv" --max 60      # search + enrich
-python leads.py --urls sites.txt                          # or crawl your own list of sites
-./search_ukraine.sh                                       # 25 cities × 5 queries, resumable
-python outreach.py prepare                                # build the personalised queue
-./run.sh 10 5                                             # check replies, follow-ups, review & send 10 emails, 5 Telegram contacts
+python -m lead_finder.leads -q "marketing agency Lviv" --max 60   # search + enrich
+python -m lead_finder.leads --urls data/sites.txt                  # or crawl your own list of sites
+scripts/search_ukraine.sh                                          # 25 cities × 5 queries, resumable
+python -m lead_finder.outreach prepare                             # build the personalised queue
+scripts/run.sh 10 5                                                # check replies, follow-ups, review & send 10 emails, 5 Telegram contacts
 ```
 
 ## Responsible use
@@ -116,13 +116,32 @@ This tool is for low-volume, personal B2B outreach, not bulk spam.
 ## Project structure
 
 ```
-app.py               GUI (CustomTkinter)
-leads.py             Google Places search + website crawling + contact extraction
-outreach.py          queue, personalisation, SMTP sending, IMAP reply check, follow-ups
-templates.json       your edited templates (created by the app, not in git; defaults live in outreach.py)
-search_ukraine.sh    batch search across cities (resumable)
-run.sh               one-command daily outreach from the terminal
-docs/README.uk.md    detailed guide in Ukrainian
+lead_finder/
+  paths.py              where every file lives (data/, .env); absolute, so any working dir works
+  leads/                lead search: python -m lead_finder.leads
+    places.py             Google Places API (New) text search
+    crawler.py            parallel website crawling, contact pages
+    extract.py            emails, phones, socials from HTML
+    storage.py            leads.csv: append, dedupe
+    cli.py
+  outreach/             email outreach: python -m lead_finder.outreach
+    config.py             mail / signature / pacing settings from .env
+    templates.py          default texts, templates.json overrides, rendering
+    store.py              queue file: atomic writes, priority score
+    prepare.py            build the personalised queue from leads.csv
+    mailer.py             SMTP sending, IMAP reply check
+    telegram.py           daily report to a Telegram bot
+    cli.py                prepare / send / followup / check / daily
+  gui/                  desktop app: python -m lead_finder
+    app.py                main window, sidebar, background tasks
+    state.py              queue helpers and stats for the UI
+    widgets.py, theme.py, utils.py
+    pages/                one file per sidebar section
+data/                   your data, not in git: leads.csv, outreach_queue.csv, templates.json, sites.txt
+scripts/
+  search_ukraine.sh     batch search across cities (resumable)
+  run.sh                one-command daily outreach from the terminal
+docs/README.uk.md       detailed guide in Ukrainian
 ```
 
 ## License

@@ -1,6 +1,6 @@
 # Lead Finder
 
-Знаходить компанії та збирає з їхніх сайтів email, телефони, Telegram, Instagram, Facebook і LinkedIn у `leads.csv` (відкривається в Google Sheets / Excel).
+Знаходить компанії та збирає з їхніх сайтів email, телефони, Telegram, Instagram, Facebook і LinkedIn у `data/leads.csv` (відкривається в Google Sheets / Excel).
 
 ## Встановлення
 
@@ -8,14 +8,17 @@
 python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env
+python -m lead_finder                             # графічний інтерфейс
 ```
+
+Усі робочі файли (база, черга, свої шаблони) лежать у теці `data/` і не потрапляють у Git.
 
 ## Режим 1: свій список сайтів (безкоштовно)
 
-Збери сайти, наприклад, із рейтингів digital-агенцій, і встав у `sites.txt` по одному на рядок:
+Збери сайти, наприклад, із рейтингів digital-агенцій, і встав у `data/sites.txt` по одному на рядок:
 
 ```bash
-python leads.py --urls sites.txt
+python -m lead_finder.leads --urls data/sites.txt
 ```
 
 ## Режим 2: пошук через Google Places API
@@ -24,15 +27,15 @@ python leads.py --urls sites.txt
 2. Перед запуском перевір ціни та безкоштовний ліміт на сторінці Google Maps Platform Pricing. Поля сайт/телефон/рейтинг тарифікуються за вищим тарифом. Постав ліміт (quota) у консолі, щоб не отримати несподіваний рахунок.
 
 ```bash
-python leads.py -q "маркетингова агенція Львів" -q "digital агенція Київ" --max 60
+python -m lead_finder.leads -q "маркетингова агенція Львів" -q "digital агенція Київ" --max 60
 ```
 
 ## Пошук по всій Україні
 
 ```bash
-chmod +x search_ukraine.sh
-DRY_RUN=1 ./search_ukraine.sh   # подивитись план і кількість запитів
-./search_ukraine.sh             # запуск
+chmod +x scripts/*.sh
+DRY_RUN=1 scripts/search_ukraine.sh   # подивитись план і кількість запитів
+scripts/search_ukraine.sh             # запуск
 ```
 
 25 міст × 5 типів агенцій, максимум 175 запитів до API. Якщо скрипт перерветься, запусти його ще раз: оброблені міста він пропустить. Міста та запити налаштовуються масивами на початку скрипта.
@@ -48,24 +51,24 @@ DRY_RUN=1 ./search_ukraine.sh   # подивитись план і кількі�
 
 Повторний запуск дописує тільки нові компанії, дублікати за доменом пропускаються. Тож можна запускати з новими запитами в той самий файл.
 
-## Листи агенціям (outreach.py)
+## Листи агенціям (python -m lead_finder.outreach)
 
 ```bash
-python outreach.py prepare               # складає персональні листи -> outreach_queue.csv
-python outreach.py rerender              # після ручних правок short_name / services
-python outreach.py send --limit 20       # тестовий показ, нічого не надсилає
-python outreach.py send --limit 20 --live
-python outreach.py check                 # хто відповів (Gmail IMAP)
-python outreach.py followup --live       # одне нагадування через 4+ дні
+python -m lead_finder.outreach prepare               # складає персональні листи -> data/outreach_queue.csv
+python -m lead_finder.outreach rerender              # після ручних правок short_name / services
+python -m lead_finder.outreach send --limit 20       # тестовий показ, нічого не надсилає
+python -m lead_finder.outreach send --limit 20 --live
+python -m lead_finder.outreach check                 # хто відповів (Gmail IMAP)
+python -m lead_finder.outreach followup --live       # одне нагадування через 4+ дні
 ```
 
 1. **Gmail:** увімкни двоетапну перевірку, створи «Пароль застосунку» і встав його в `EMAIL_PASS`.
-2. **prepare:** відкрий `outreach_queue.csv` і перевір `short_name`. Щоб пропустити компанію, постав `send` = `no`. Тексти листів редагуються в розділі «Шаблони» програми (зберігаються в `templates.json`; стандартні лежать на початку `outreach.py`).
+2. **prepare:** відкрий `data/outreach_queue.csv` і перевір `short_name`. Щоб пропустити компанію, постав `send` = `no`. Тексти листів редагуються в розділі «Шаблони» програми (зберігаються в `data/templates.json`; стандартні лежать у `lead_finder/outreach/templates.py`).
 3. **Щодня:** `check` → `followup --live` → `send --live`. Колонку `tg_text` копіюй і надсилай вручну за посиланням з `telegram`.
 
 ### Запуск одною командою
 
-`./run.sh` (або `./run.sh 15 3`, щоб змінити кількість листів і Telegram-контактів) запускає `python outreach.py daily`:
+`scripts/run.sh` (або `scripts/run.sh 15 3`, щоб змінити кількість листів і Telegram-контактів) запускає `python -m lead_finder.outreach daily`:
 1. перевіряє відповіді;
 2. обирає 5 компаній для Telegram (їм лист не надсилається);
 3. надсилає нагадування і 10 нових листів, спершу компаніям з вищим `priority`;
@@ -74,7 +77,7 @@ python outreach.py followup --live       # одне нагадування че�
 Перед надсиланням скрипт показує кожен лист і питає:
 `y` надіслати, `e` відкрити в редакторі (Windows: Блокнот) і виправити, `s` пропустити назавжди, `l` пізніше, `q` стоп.
 Пропущені компанії замінюються наступними, доки не набереться ліміт. Надсилання починається після перевірки.
-Щоб надіслати без перевірки: `python outreach.py daily --yes`.
+Щоб надіслати без перевірки: `python -m lead_finder.outreach daily --yes`.
 
 Якщо запустиш двічі за день, другий запуск не надішле більше за денний ліміт.
 

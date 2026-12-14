@@ -1,0 +1,17 @@
+"""Кольори інтерфейсу: (світла тема, темна тема)."""
+
+MUTED = ("gray40", "gray62")
+CARD = ("gray95", "gray17")
+CARD_2 = ("gray88", "gray22")
+SIDEBAR = ("gray90", "gray13")
+NAV_ACTIVE = ("gray80", "gray25")
+NAV_HOVER = ("gray84", "gray20")
+TEXT = ("gray10", "gray92")
+SECONDARY = ("gray78", "gray28")
+SECONDARY_HOVER = ("gray70", "gray34")
+GREEN, GREEN_HOVER = ("#2e7d32", "#2e7d32"), ("#1b5e20", "#1b5e20")
+RED, RED_HOVER = ("#c62828", "#8e2b2b"), ("#a51f1f", "#6d1f1f")
+OK_TEXT = ("#2e7d32", "#66bb6a")
+WARN_TEXT = ("#b26a00", "#ffb74d")
+ERR_TEXT = ("#c62828", "#ef5350")
+ACCENT_TEXT = ("#1f6aa5", "#5aa9e6")

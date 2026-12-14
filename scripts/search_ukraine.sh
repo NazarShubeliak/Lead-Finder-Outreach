@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Пошук агенцій по всій Україні через leads.py (Google Places API).
+# Пошук агенцій по всій Україні (Google Places API): python -m lead_finder.leads для кожного міста.
 #
-#   ./search_ukraine.sh            — запуск
-#   DRY_RUN=1 ./search_ukraine.sh  — тільки показати, що буде зроблено, і скільки це запитів
+#   scripts/search_ukraine.sh            — запуск
+#   DRY_RUN=1 scripts/search_ukraine.sh  — тільки показати, що буде зроблено, і скільки це запитів
 #
 # Якщо скрипт перервався, просто запусти його знову: міста, які вже оброблено, він пропустить
-# (вони записані в .done_cities). Щоб почати з нуля, видали цей файл.
+# (вони записані в data/.done_cities). Щоб почати з нуля, видали цей файл.
 
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."   # корінь проєкту
 
-OUT="${OUT:-leads.csv}"
-DONE_FILE=".done_cities"
-LOG_FILE="search_$(date +%Y%m%d_%H%M).log"
+OUT="${OUT:-data/leads.csv}"
+DONE_FILE="data/.done_cities"
+mkdir -p data/logs
+LOG_FILE="data/logs/search_$(date +%Y%m%d_%H%M).log"
 PYTHON="${PYTHON:-python}"
 PAUSE="${PAUSE:-3}"          # пауза між містами, секунд
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8   # Windows: щоб кирилиця й емодзі не ламали вивід
@@ -40,8 +41,8 @@ SMALL_MAX=20
 
 # ---------- перевірки ----------
 
-if [[ ! -f leads.py ]]; then
-  echo "❌ Не знайшов leads.py поруч зі скриптом" >&2; exit 1
+if [[ ! -d lead_finder/leads ]]; then
+  echo "❌ Не знайшов пакет lead_finder у корені проєкту" >&2; exit 1
 fi
 if [[ -z "${DRY_RUN:-}" ]] && ! grep -qE '^GOOGLE_PLACES_KEY=.+' .env 2>/dev/null && [[ -z "${GOOGLE_PLACES_KEY:-}" ]]; then
   echo "❌ GOOGLE_PLACES_KEY не задано в .env" >&2; exit 1
@@ -77,7 +78,7 @@ run_city() {
     return
   fi
 
-  if "$PYTHON" leads.py "${args[@]}" --max "$max" -o "$OUT" 2>&1 | tee -a "$LOG_FILE"; then
+  if "$PYTHON" -m lead_finder.leads "${args[@]}" --max "$max" -o "$OUT" 2>&1 | tee -a "$LOG_FILE"; then
     echo "$city" >> "$DONE_FILE"
   else
     echo "⚠  $city — помилка, місто буде повторено при наступному запуску" | tee -a "$LOG_FILE"

@@ -3,7 +3,9 @@
 .env.*
 !.env.example
 
-# data (contacts of real companies — keep local)
+# data (contacts of real companies, personal templates) — keep local
+data/*
+!data/sites.txt
 *.csv
 *.tmp
 .done_cities
@@ -23,6 +25,3 @@ venv/
 .DS_Store
 Thumbs.db
 desktop.ini
-
-# personal email templates (edited in the app)
-templates.json
